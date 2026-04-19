@@ -326,9 +326,6 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
   const [lists, setLists] = useState<BoardList[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string | null>(
-    null
-  );
 
   const [newListTitle, setNewListTitle] = useState('');
   const [isCreatingList, setIsCreatingList] = useState(false);
@@ -358,7 +355,6 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
   const pendingListOperationIdsRef = useRef<Record<string, string>>({});
   const reconcileTimeoutRef = useRef<number | null>(null);
 
-  const listCount = useMemo(() => lists.length, [lists]);
   const hasActiveFilters = useMemo(() => {
     if (!filters) {
       return false;
@@ -384,29 +380,37 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
     }));
   }, [filters, hasActiveFilters, lists]);
 
-  const totalVisibleCards = useMemo(() => {
-    return visibleLists.reduce((acc, list) => acc + list.cards.length, 0);
-  }, [visibleLists]);
 
-  const loadLists = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
 
-    try {
-      const response = await listService.getByBoard(boardId);
+  const loadLists = useCallback(
+    async (options?: { showLoading?: boolean }) => {
+      const showLoading = options?.showLoading ?? true;
 
-      if (!response.success) {
-        setError(response.message || 'Failed to load board lists.');
-        return;
+      if (showLoading) {
+        setIsLoading(true);
       }
 
-      setLists(normalizeLists(response.responseObject || []));
-    } catch (err) {
-      setError(getApiErrorMessage(err, 'Failed to load board lists.'));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [boardId]);
+      setError(null);
+
+      try {
+        const response = await listService.getByBoard(boardId);
+
+        if (!response.success) {
+          setError(response.message || 'Failed to load board lists.');
+          return;
+        }
+
+        setLists(normalizeLists(response.responseObject || []));
+      } catch (err) {
+        setError(getApiErrorMessage(err, 'Failed to load board lists.'));
+      } finally {
+        if (showLoading) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [boardId]
+  );
 
   const scheduleReconcile = useCallback(() => {
     if (reconcileTimeoutRef.current) {
@@ -414,7 +418,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
     }
 
     reconcileTimeoutRef.current = window.setTimeout(() => {
-      void loadLists();
+      void loadLists({ showLoading: false });
     }, 450);
   }, [loadLists]);
 
@@ -504,7 +508,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
   );
 
   useEffect(() => {
-    loadLists();
+    void loadLists();
   }, [loadLists]);
 
   useEffect(() => {
@@ -531,14 +535,11 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
       const pendingOperationId = pendingCardOperationIdsRef.current[event.card.id];
       if (pendingOperationId && event.operationId === pendingOperationId) {
         delete pendingCardOperationIdsRef.current[event.card.id];
-        setLastRealtimeSyncAt(event.serverTimestamp || new Date().toISOString());
-        scheduleReconcile();
+        applyCardMovedEvent(event);
         return;
       }
 
       applyCardMovedEvent(event);
-      setLastRealtimeSyncAt(event.serverTimestamp || new Date().toISOString());
-      scheduleReconcile();
     };
 
     const handleListMoved = (event: RealtimeListMovedEvent) => {
@@ -549,14 +550,11 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
       const pendingOperationId = pendingListOperationIdsRef.current[event.list.id];
       if (pendingOperationId && event.operationId === pendingOperationId) {
         delete pendingListOperationIdsRef.current[event.list.id];
-        setLastRealtimeSyncAt(event.serverTimestamp || new Date().toISOString());
-        scheduleReconcile();
+        applyListMovedEvent(event);
         return;
       }
 
       applyListMovedEvent(event);
-      setLastRealtimeSyncAt(event.serverTimestamp || new Date().toISOString());
-      scheduleReconcile();
     };
 
     const handleMention = (event: RealtimeMentionEvent) => {
@@ -569,11 +567,9 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
           event.snippet || ''
         }`
       );
-      setLastRealtimeSyncAt(event.serverTimestamp || new Date().toISOString());
     };
 
     const handleNotification = () => {
-      setLastRealtimeSyncAt(new Date().toISOString());
     };
 
     socket.on('board:card:moved', handleCardMoved);
@@ -800,10 +796,12 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
     const sameList = payload.fromListId === targetListId;
     const baseTargetCards = sameList ? [...sourceCardsWithout] : [...targetList.cards];
 
-    let insertionIndex = Math.max(0, Math.min(targetIndex, baseTargetCards.length));
+    let insertionIndex = targetIndex;
     if (sameList && sourceIndex < targetIndex) {
       insertionIndex -= 1;
     }
+
+    insertionIndex = Math.max(0, Math.min(insertionIndex, baseTargetCards.length));
 
     if (sameList && insertionIndex === sourceIndex) {
       return null;
@@ -990,8 +988,6 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
           delete pendingCardOperationIdsRef.current[payload.cardId];
         }
       }, 2500);
-
-      scheduleReconcile();
     } catch (err) {
       delete pendingCardOperationIdsRef.current[payload.cardId];
       setError(getApiErrorMessage(err, 'Failed to move card.'));
@@ -1065,8 +1061,6 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
           delete pendingListOperationIdsRef.current[movingList];
         }
       }, 2500);
-
-      scheduleReconcile();
     } catch (err) {
       delete pendingListOperationIdsRef.current[movingList];
       setError(getApiErrorMessage(err, 'Failed to reorder list.'));
@@ -1145,7 +1139,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       {realtimeNotice ? (
         <div className="flex items-start justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           <p>{realtimeNotice}</p>
@@ -1167,27 +1161,15 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
 
       <div className="flex items-center justify-between gap-2">
         <div className="space-y-1">
-          <p className="text-sm text-slate-600">
-            {listCount} lists on this board
-            {hasActiveFilters ? ` - ${totalVisibleCards} matched cards` : ''}
-          </p>
-          <p className="text-[11px] text-slate-500">
-            {hasActiveFilters
-              ? 'Drag and drop is disabled while filters are active.'
-              : 'Press N to focus quick add card input.'}
-            {lastRealtimeSyncAt
-              ? ` Last synced ${new Date(lastRealtimeSyncAt).toLocaleTimeString()}.`
-              : ''}
-          </p>
         </div>
-        <Button type="button" variant="outline" onClick={loadLists}>
+        <Button type="button" variant="outline" onClick={() => void loadLists()}>
           <RotateCw className="mr-2 h-4 w-4" />
           Refresh
         </Button>
       </div>
 
-      <div className="overflow-x-auto pb-3">
-        <div className="flex min-w-max items-start gap-3">
+      <div className="min-h-0 flex-1 overflow-x-auto pb-15 pr-5">
+        <div className="flex h-full min-w-max items-stretch gap-3">
           {!hasActiveFilters ? (
             <div
               className={`${listDropZoneBase} ${movingListId ? 'opacity-100' : 'opacity-0'}`}
@@ -1213,9 +1195,9 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
             const emptyList = list.cards.length === 0;
 
             return (
-              <div key={list.id} className="flex items-stretch gap-3">
+              <div key={list.id} className="flex h-full items-stretch gap-3">
                 <div
-                  className={`w-80 rounded-xl border border-slate-200 bg-slate-100 p-3 shadow-sm transition ${
+                  className={`flex h-full max-h-full w-80 flex-col rounded-xl border border-slate-200 bg-slate-100 p-3 shadow-sm transition ${
                     movingListId === list.id ? 'opacity-70' : 'opacity-100'
                   }`}
                   onDragOver={(event) => {
@@ -1224,7 +1206,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                     }
                   }}
                 >
-                  <div className="mb-3 flex items-start gap-2">
+                  <div className="mb-3 flex shrink-0 items-start gap-2">
                     <button
                       type="button"
                       draggable={!hasActiveFilters}
@@ -1286,7 +1268,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                     ) : null}
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
                     {list.cards.map((card, index) => {
                       const beforeDropActive =
                         activeCardDropTarget?.listId === list.id &&
@@ -1435,7 +1417,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                     </div>
                   </div>
 
-                  <div className="mt-3 space-y-2">
+                  <div className="mt-3 shrink-0 space-y-2">
                     <Input
                       ref={(node) => {
                         quickAddInputRefs.current[list.id] = node;
@@ -1504,7 +1486,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
             );
           })}
 
-          <div className="w-80 rounded-xl border border-dashed border-slate-300 bg-white/70 p-3">
+          <div className="h-fit w-80 rounded-xl border border-dashed border-slate-300 bg-white/70 p-3">
             <p className="mb-2 text-sm font-semibold text-slate-700">Add another list</p>
             <div className="space-y-2">
               <Input

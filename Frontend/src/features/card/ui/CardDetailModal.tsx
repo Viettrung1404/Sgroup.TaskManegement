@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   CheckSquare,
   Clock3,
   MessageSquare,
@@ -61,6 +62,7 @@ const CARD_TITLE_MAX = 255;
 const CHECKLIST_NAME_MAX = 255;
 const CHECKITEM_NAME_MAX = 255;
 const COMMENT_TEXT_MAX = 1200;
+const COMMENT_ACTION_TYPE = 'commentCard';
 
 const getInitials = (name: string) => {
   const normalized = name.trim();
@@ -105,6 +107,41 @@ const getCommentText = (action: CardAction) => {
   }
 
   return data.text;
+};
+
+const formatActionType = (value?: string) => {
+  if (!value) {
+    return 'Unknown action';
+  }
+
+  return value
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^./, (char) => char.toUpperCase());
+};
+
+const getActionDetails = (action: CardAction) => {
+  const data = action.data;
+  if (!data || typeof data !== 'object') {
+    return '';
+  }
+
+  const detailCandidates = [
+    data.text,
+    data.title,
+    data.name,
+    (data.card as { title?: string } | undefined)?.title,
+    (data.list as { title?: string } | undefined)?.title,
+    (data.attachment as { name?: string } | undefined)?.name,
+  ];
+
+  const matched = detailCandidates.find(
+    (item) => typeof item === 'string' && item.trim().length > 0
+  );
+
+  return typeof matched === 'string' ? matched : '';
 };
 
 const labelColorClass = (color: string, active: boolean) => {
@@ -156,6 +193,7 @@ export function CardDetailModal({
   const [boardLabels, setBoardLabels] = useState<BoardLabel[]>([]);
   const [boardMembers, setBoardMembers] = useState<BoardMember[]>([]);
   const [comments, setComments] = useState<CardAction[]>([]);
+  const [activities, setActivities] = useState<CardAction[]>([]);
   const [checklists, setChecklists] = useState<CardChecklist[]>([]);
   const [attachments, setAttachments] = useState<CardAttachment[]>([]);
 
@@ -200,9 +238,9 @@ export function CardDetailModal({
         boardService.getMembers(boardId),
       ]);
 
-      const [commentsResponse, checklistsResponse, attachmentsResponse] =
+      const [actionsResponse, checklistsResponse, attachmentsResponse] =
         await Promise.all([
-          cardService.getActions(cardId, { filter: 'commentCard' }),
+          cardService.getActions(cardId, { page: 1 }),
           cardService.getChecklists(cardId),
           cardService.getAttachments(cardId),
         ]);
@@ -231,8 +269,14 @@ export function CardDetailModal({
       setDueDraft(toDatetimeLocal(detail.due));
       setCommentDraft('');
 
-      if (commentsResponse.success) {
-        setComments(commentsResponse.responseObject?.actions || []);
+      if (actionsResponse.success) {
+        const actionItems = actionsResponse.responseObject?.actions || [];
+        setComments(
+          actionItems.filter((action) => action.type === COMMENT_ACTION_TYPE)
+        );
+        setActivities(
+          actionItems.filter((action) => action.type !== COMMENT_ACTION_TYPE)
+        );
       }
 
       if (checklistsResponse.success) {
@@ -270,6 +314,18 @@ export function CardDetailModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, cardId, boardId]);
+
+  const reloadCardActions = async (targetCardId: string) => {
+    const actionsResponse = await cardService.getActions(targetCardId, { page: 1 });
+    if (!actionsResponse.success) {
+      setError(actionsResponse.message || 'Failed to refresh card actions.');
+      return;
+    }
+
+    const actionItems = actionsResponse.responseObject?.actions || [];
+    setComments(actionItems.filter((action) => action.type === COMMENT_ACTION_TYPE));
+    setActivities(actionItems.filter((action) => action.type !== COMMENT_ACTION_TYPE));
+  };
 
   const handleSaveTitle = async () => {
     if (!cardId) {
@@ -453,13 +509,7 @@ export function CardDetailModal({
         return;
       }
 
-      const actionsResponse = await cardService.getActions(cardId, {
-        filter: 'commentCard',
-      });
-
-      if (actionsResponse.success) {
-        setComments(actionsResponse.responseObject?.actions || []);
-      }
+      await reloadCardActions(cardId);
 
       setCommentDraft('');
     } catch (err) {
@@ -484,7 +534,7 @@ export function CardDetailModal({
         return;
       }
 
-      setComments((prev) => prev.filter((item) => item.id !== actionId));
+      await reloadCardActions(cardId);
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to delete comment.'));
     } finally {
@@ -899,382 +949,427 @@ export function CardDetailModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-180">
-        <DialogHeader>
-          <DialogTitle>{card?.title || 'Card details'}</DialogTitle>
-          <DialogDescription>
-            Update card description, due date, labels, and members.
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent className="sm:max-w-6xl h-[88vh] max-h-[88vh] overflow-hidden p-0">
+        <div className="flex h-full min-h-0 flex-col">
+          <DialogHeader className="border-b border-slate-200 px-6 py-4 pr-12">
+            <DialogTitle>{card?.title || 'Card details'}</DialogTitle>
+            <DialogDescription>
+              Edit card data in the main panel and follow comments/activity on the right.
+            </DialogDescription>
+          </DialogHeader>
 
-        {isLoading ? (
-          <div className="py-6 text-sm text-slate-500">Loading card details...</div>
-        ) : null}
+          {isLoading ? (
+            <div className="px-6 py-6 text-sm text-slate-500">Loading card details...</div>
+          ) : null}
 
-        {!isLoading ? (
-          <div className="space-y-5">
-            {error ? (
-              <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                {error}
-              </div>
-            ) : null}
-
-            <section className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Type className="h-4 w-4" />
-                Title
-              </div>
-              <div className="space-y-2">
-                <Input
-                  value={titleDraft}
-                  onChange={(event) => setTitleDraft(event.target.value)}
-                  maxLength={CARD_TITLE_MAX}
-                  disabled={isSaving}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      void handleSaveTitle();
-                    }
-                  }}
-                />
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-slate-500">{titleDraft.trim().length}/{CARD_TITLE_MAX}</p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => void handleSaveTitle()}
-                    disabled={isSaving || !titleDraft.trim()}
-                  >
-                    Save Title
-                  </Button>
+          {!isLoading ? (
+            <div className="min-h-0 flex-1">
+              {error ? (
+                <div className="mx-6 mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  {error}
                 </div>
-              </div>
-            </section>
+              ) : null}
 
-            <section className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Save className="h-4 w-4" />
-                Description
-              </div>
-              <textarea
-                className="min-h-24 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
-                value={descriptionDraft}
-                onChange={(event) => setDescriptionDraft(event.target.value)}
-                placeholder="Add a more detailed description"
-                maxLength={1000}
-                disabled={isSaving}
-                onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                    event.preventDefault();
-                    void handleSaveDescription();
-                  }
-                }}
-              />
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-slate-500">
-                  {descriptionDraft.length}/1000 (Ctrl/Cmd + Enter to save)
-                </p>
-                <Button type="button" size="sm" onClick={() => void handleSaveDescription()} disabled={isSaving}>
-                  Save Description
-                </Button>
-              </div>
-            </section>
-
-            <section className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Clock3 className="h-4 w-4" />
-                Due Date
-              </div>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="datetime-local"
-                  value={dueDraft}
-                  onChange={(event) => setDueDraft(event.target.value)}
-                  disabled={isSaving}
-                />
-                <Button type="button" size="sm" onClick={() => void handleSaveDueDate()} disabled={isSaving || !dueDraft}>
-                  Save
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleRemoveDueDate()}
-                  disabled={isSaving || !card?.due}
-                >
-                  <X className="mr-1 h-3.5 w-3.5" />
-                  Remove
-                </Button>
-              </div>
-            </section>
-
-            <section className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Tag className="h-4 w-4" />
-                Labels
-              </div>
-              {boardLabels.length === 0 ? (
-                <p className="text-xs text-slate-500">No labels found in this board.</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {boardLabels.map((label) => {
-                    const active = activeLabelIds.has(label.id);
-                    return (
-                      <button
-                        key={label.id}
-                        type="button"
-                        onClick={() => void toggleLabel(label)}
-                        disabled={isSaving}
-                        className={`rounded-full border px-3 py-1 text-xs font-medium transition ${labelColorClass(
-                          label.color,
-                          active
-                        )}`}
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-current/60" />
-                          {label.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            <section className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Users className="h-4 w-4" />
-                Members
-              </div>
-              {boardMembers.length === 0 ? (
-                <p className="text-xs text-slate-500">No members found in this board.</p>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {boardMembers.map((member) => {
-                    const active = activeMemberIds.has(member.id);
-                    const displayName = member.name || member.email;
-                    return (
-                      <button
-                        key={member.id}
-                        type="button"
-                        onClick={() => void toggleMember(member)}
-                        disabled={isSaving}
-                        className={`rounded-md border px-3 py-2 text-left text-xs transition ${
-                          active
-                            ? 'border-blue-500 bg-blue-50 text-blue-900'
-                            : 'border-slate-300 bg-white text-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <div
-                            className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold ${
-                              active
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
+              <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px]">
+                <div className="min-h-0 overflow-y-auto px-6 py-5">
+                  <div className="space-y-5 pb-6">
+                    <section className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <Type className="h-4 w-4" />
+                        Title
+                      </div>
+                      <div className="space-y-2">
+                        <Input
+                          value={titleDraft}
+                          onChange={(event) => setTitleDraft(event.target.value)}
+                          maxLength={CARD_TITLE_MAX}
+                          disabled={isSaving}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              void handleSaveTitle();
+                            }
+                          }}
+                        />
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs text-slate-500">
+                            {titleDraft.trim().length}/{CARD_TITLE_MAX}
+                          </p>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => void handleSaveTitle()}
+                            disabled={isSaving || !titleDraft.trim()}
                           >
-                            {getInitials(displayName)}
-                          </div>
-                          <div className="min-w-0 text-left">
-                            <p className="truncate font-semibold">{displayName}</p>
-                            <p className="truncate text-[11px] text-slate-500">{member.email}</p>
-                          </div>
+                            Save Title
+                          </Button>
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+                      </div>
+                    </section>
 
-            <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <MessageSquare className="h-4 w-4" />
-                Comments
-              </div>
+                    <section className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <Save className="h-4 w-4" />
+                        Description
+                      </div>
+                      <textarea
+                        className="min-h-24 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                        value={descriptionDraft}
+                        onChange={(event) => setDescriptionDraft(event.target.value)}
+                        placeholder="Add a more detailed description"
+                        maxLength={1000}
+                        disabled={isSaving}
+                        onKeyDown={(event) => {
+                          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                            event.preventDefault();
+                            void handleSaveDescription();
+                          }
+                        }}
+                      />
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs text-slate-500">
+                          {descriptionDraft.length}/1000 (Ctrl/Cmd + Enter to save)
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void handleSaveDescription()}
+                          disabled={isSaving}
+                        >
+                          Save Description
+                        </Button>
+                      </div>
+                    </section>
 
-              <div className="flex items-center gap-2">
-                <Input
-                  value={commentDraft}
-                  onChange={(event) => setCommentDraft(event.target.value)}
-                  maxLength={COMMENT_TEXT_MAX}
-                  placeholder="Write a comment"
-                  disabled={isSaving}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault();
-                      void handleAddComment();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void handleAddComment()}
-                  disabled={isSaving || !commentDraft.trim()}
-                >
-                  <Send className="mr-1.5 h-3.5 w-3.5" />
-                  Add
-                </Button>
-              </div>
-
-              <p className="text-xs text-slate-500">
-                {commentDraft.length}/{COMMENT_TEXT_MAX}
-              </p>
-
-              {comments.length === 0 ? (
-                <p className="text-xs text-slate-500">No comments yet.</p>
-              ) : (
-                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                  {comments.map((comment) => (
-                    <div
-                      key={comment.id}
-                      className="rounded-md border border-slate-200 bg-white p-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-700">
-                            {comment.memberCreator?.name ||
-                              comment.memberCreator?.email ||
-                              'Member'}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {comment.date
-                              ? new Date(comment.date).toLocaleString()
-                              : 'Just now'}
-                          </p>
+                    <section className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <Users className="h-4 w-4" />
+                        Members
+                      </div>
+                      {boardMembers.length === 0 ? (
+                        <p className="text-xs text-slate-500">No members found in this board.</p>
+                      ) : (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {boardMembers.map((member) => {
+                            const active = activeMemberIds.has(member.id);
+                            const displayName = member.name || member.email;
+                            return (
+                              <button
+                                key={member.id}
+                                type="button"
+                                onClick={() => void toggleMember(member)}
+                                disabled={isSaving}
+                                className={`rounded-md border px-3 py-2 text-left text-xs transition ${
+                                  active
+                                    ? 'border-blue-500 bg-blue-50 text-blue-900'
+                                    : 'border-slate-300 bg-white text-slate-700'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <div
+                                    className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold ${
+                                      active
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    {getInitials(displayName)}
+                                  </div>
+                                  <div className="min-w-0 text-left">
+                                    <p className="truncate font-semibold">{displayName}</p>
+                                    <p className="truncate text-[11px] text-slate-500">
+                                      {member.email}
+                                    </p>
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
+                      )}
+                    </section>
+
+                    <section className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <Tag className="h-4 w-4" />
+                        Labels
+                      </div>
+                      {boardLabels.length === 0 ? (
+                        <p className="text-xs text-slate-500">No labels found in this board.</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {boardLabels.map((label) => {
+                            const active = activeLabelIds.has(label.id);
+                            return (
+                              <button
+                                key={label.id}
+                                type="button"
+                                onClick={() => void toggleLabel(label)}
+                                disabled={isSaving}
+                                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${labelColorClass(
+                                  label.color,
+                                  active
+                                )}`}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="h-2 w-2 rounded-full bg-current/60" />
+                                  {label.name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <Clock3 className="h-4 w-4" />
+                        Due Date
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          type="datetime-local"
+                          value={dueDraft}
+                          onChange={(event) => setDueDraft(event.target.value)}
+                          disabled={isSaving}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void handleSaveDueDate()}
+                          disabled={isSaving || !dueDraft}
+                        >
+                          Save
+                        </Button>
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => void handleDeleteComment(comment.id)}
-                          disabled={isSaving}
+                          onClick={() => void handleRemoveDueDate()}
+                          disabled={isSaving || !card?.due}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <X className="mr-1 h-3.5 w-3.5" />
+                          Remove
                         </Button>
                       </div>
-                      <p className="mt-1.5 whitespace-pre-wrap text-sm text-slate-700">
-                        {getCommentText(comment) || '(empty comment)'}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+                    </section>
 
-            <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <CheckSquare className="h-4 w-4" />
-                Checklists
-              </div>
+                    <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <CheckSquare className="h-4 w-4" />
+                        Checklists
+                      </div>
 
-              <div className="flex items-center gap-2">
-                <Input
-                  value={newChecklistName}
-                  onChange={(event) => setNewChecklistName(event.target.value)}
-                  placeholder="New checklist"
-                  maxLength={CHECKLIST_NAME_MAX}
-                  disabled={isSaving}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      void handleCreateChecklist();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void handleCreateChecklist()}
-                  disabled={isSaving || !newChecklistName.trim()}
-                >
-                  Add
-                </Button>
-              </div>
-
-              {checklists.length === 0 ? (
-                <p className="text-xs text-slate-500">No checklists yet.</p>
-              ) : (
-                <div className="space-y-2">
-                  {checklists.map((checklist) => {
-                    const progress = checklistProgress(checklist);
-
-                    return (
-                      <div
-                        key={checklist.id}
-                        className="rounded-md border border-slate-200 bg-white p-2"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Input
-                            value={checklistNameDrafts[checklist.id] || ''}
-                            onChange={(event) =>
-                              setChecklistNameDrafts((prev) => ({
-                                ...prev,
-                                [checklist.id]: event.target.value,
-                              }))
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={newChecklistName}
+                          onChange={(event) => setNewChecklistName(event.target.value)}
+                          placeholder="New checklist"
+                          maxLength={CHECKLIST_NAME_MAX}
+                          disabled={isSaving}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              void handleCreateChecklist();
                             }
-                            maxLength={CHECKLIST_NAME_MAX}
-                            disabled={isSaving}
-                            onBlur={() => void handleRenameChecklist(checklist.id)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
-                                event.preventDefault();
-                                void handleRenameChecklist(checklist.id);
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void handleDeleteChecklist(checklist.id)}
-                            disabled={isSaving}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void handleCreateChecklist()}
+                          disabled={isSaving || !newChecklistName.trim()}
+                        >
+                          Add
+                        </Button>
+                      </div>
+
+                      {checklists.length === 0 ? (
+                        <p className="text-xs text-slate-500">No checklists yet.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {checklists.map((checklist) => {
+                            const progress = checklistProgress(checklist);
+
+                            return (
+                              <div
+                                key={checklist.id}
+                                className="rounded-md border border-slate-200 bg-white p-2"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <Input
+                                    value={checklistNameDrafts[checklist.id] || ''}
+                                    onChange={(event) =>
+                                      setChecklistNameDrafts((prev) => ({
+                                        ...prev,
+                                        [checklist.id]: event.target.value,
+                                      }))
+                                    }
+                                    maxLength={CHECKLIST_NAME_MAX}
+                                    disabled={isSaving}
+                                    onBlur={() => void handleRenameChecklist(checklist.id)}
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Enter') {
+                                        event.preventDefault();
+                                        void handleRenameChecklist(checklist.id);
+                                      }
+                                    }}
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handleDeleteChecklist(checklist.id)}
+                                    disabled={isSaving}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  {progress.done}/{progress.total} done
+                                </p>
+
+                                <div className="mt-2 space-y-1.5">
+                                  {(checklist.checkItems || []).map((item) => (
+                                    <div
+                                      key={item.id}
+                                      className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1.5"
+                                    >
+                                      <label className="flex min-w-0 items-center gap-2">
+                                        <input
+                                          type="checkbox"
+                                          checked={item.isChecked}
+                                          onChange={() =>
+                                            void handleToggleCheckItem(
+                                              checklist.id,
+                                              item.id,
+                                              item.isChecked
+                                            )
+                                          }
+                                          disabled={isSaving}
+                                        />
+                                        <span
+                                          className={`truncate text-sm ${
+                                            item.isChecked
+                                              ? 'text-slate-500 line-through'
+                                              : 'text-slate-700'
+                                          }`}
+                                        >
+                                          {item.name}
+                                        </span>
+                                      </label>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() =>
+                                          void handleDeleteCheckItem(checklist.id, item.id)
+                                        }
+                                        disabled={isSaving}
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="mt-2 flex items-center gap-2">
+                                  <Input
+                                    value={checkItemDrafts[checklist.id] || ''}
+                                    onChange={(event) =>
+                                      setCheckItemDrafts((prev) => ({
+                                        ...prev,
+                                        [checklist.id]: event.target.value,
+                                      }))
+                                    }
+                                    placeholder="Add check item"
+                                    maxLength={CHECKITEM_NAME_MAX}
+                                    disabled={isSaving}
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Enter') {
+                                        event.preventDefault();
+                                        void handleCreateCheckItem(checklist.id);
+                                      }
+                                    }}
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => void handleCreateCheckItem(checklist.id)}
+                                    disabled={
+                                      isSaving || !(checkItemDrafts[checklist.id] || '').trim()
+                                    }
+                                  >
+                                    Add
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
+                      )}
+                    </section>
 
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          {progress.done}/{progress.total} done
-                        </p>
+                    <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <Paperclip className="h-4 w-4" />
+                        Attachments
+                      </div>
 
-                        <div className="mt-2 space-y-1.5">
-                          {(checklist.checkItems || []).map((item) => (
+                      <div className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
+                        <Input
+                          type="file"
+                          onChange={(event) =>
+                            setAttachmentFile(event.target.files?.[0] || null)
+                          }
+                          disabled={isSaving}
+                        />
+                        <Input
+                          value={attachmentNameDraft}
+                          onChange={(event) => setAttachmentNameDraft(event.target.value)}
+                          placeholder="Attachment name (optional)"
+                          disabled={isSaving}
+                        />
+                        <Button
+                          type="button"
+                          onClick={() => void handleUploadAttachment()}
+                          disabled={isSaving || !attachmentFile}
+                        >
+                          <Upload className="mr-2 h-4 w-4" />
+                          Upload
+                        </Button>
+                      </div>
+
+                      {attachments.length === 0 ? (
+                        <p className="text-xs text-slate-500">No attachments yet.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {attachments.map((attachment) => (
                             <div
-                              key={item.id}
-                              className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1.5"
+                              key={attachment.id}
+                              className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2"
                             >
-                              <label className="flex min-w-0 items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={item.isChecked}
-                                  onChange={() =>
-                                    void handleToggleCheckItem(
-                                      checklist.id,
-                                      item.id,
-                                      item.isChecked
-                                    )
-                                  }
-                                  disabled={isSaving}
-                                />
-                                <span
-                                  className={`truncate text-sm ${
-                                    item.isChecked
-                                      ? 'text-slate-500 line-through'
-                                      : 'text-slate-700'
-                                  }`}
+                              <div className="min-w-0">
+                                <a
+                                  href={attachment.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="truncate text-sm font-medium text-blue-700 hover:underline"
                                 >
-                                  {item.name}
-                                </span>
-                              </label>
+                                  {attachment.name}
+                                </a>
+                                <p className="text-xs text-slate-500">
+                                  {formatFileSize(attachment.bytes) || 'Unknown size'}
+                                </p>
+                              </div>
+
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() =>
-                                  void handleDeleteCheckItem(checklist.id, item.id)
-                                }
+                                onClick={() => void handleDeleteAttachment(attachment.id)}
                                 disabled={isSaving}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1282,117 +1377,149 @@ export function CardDetailModal({
                             </div>
                           ))}
                         </div>
-
-                        <div className="mt-2 flex items-center gap-2">
-                          <Input
-                            value={checkItemDrafts[checklist.id] || ''}
-                            onChange={(event) =>
-                              setCheckItemDrafts((prev) => ({
-                                ...prev,
-                                [checklist.id]: event.target.value,
-                              }))
-                            }
-                            placeholder="Add check item"
-                            maxLength={CHECKITEM_NAME_MAX}
-                            disabled={isSaving}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
-                                event.preventDefault();
-                                void handleCreateCheckItem(checklist.id);
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => void handleCreateCheckItem(checklist.id)}
-                            disabled={isSaving || !(checkItemDrafts[checklist.id] || '').trim()}
-                          >
-                            Add
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      )}
+                    </section>
+                  </div>
                 </div>
-              )}
-            </section>
 
-            <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Paperclip className="h-4 w-4" />
-                Attachments
-              </div>
+                <aside className="flex min-h-0 flex-col border-t border-slate-200 bg-slate-50/80 lg:border-t-0 lg:border-l">
+                  <section className="flex min-h-0 flex-1 flex-col border-b border-slate-200 px-4 py-4">
+                    <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                      <MessageSquare className="h-4 w-4" />
+                      Comments
+                    </div>
 
-              <div className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
-                <Input
-                  type="file"
-                  onChange={(event) =>
-                    setAttachmentFile(event.target.files?.[0] || null)
-                  }
-                  disabled={isSaving}
-                />
-                <Input
-                  value={attachmentNameDraft}
-                  onChange={(event) => setAttachmentNameDraft(event.target.value)}
-                  placeholder="Attachment name (optional)"
-                  disabled={isSaving}
-                />
-                <Button
-                  type="button"
-                  onClick={() => void handleUploadAttachment()}
-                  disabled={isSaving || !attachmentFile}
-                >
-                  <Upload className="mr-2 h-4 w-4" />
-                  Upload
-                </Button>
-              </div>
-
-              {attachments.length === 0 ? (
-                <p className="text-xs text-slate-500">No attachments yet.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {attachments.map((attachment) => (
-                    <div
-                      key={attachment.id}
-                      className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <a
-                          href={attachment.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="truncate text-sm font-medium text-blue-700 hover:underline"
-                        >
-                          {attachment.name}
-                        </a>
-                        <p className="text-xs text-slate-500">
-                          {formatFileSize(attachment.bytes) || 'Unknown size'}
-                        </p>
-                      </div>
-
+                    <div className="mb-2 flex items-center gap-2">
+                      <Input
+                        value={commentDraft}
+                        onChange={(event) => setCommentDraft(event.target.value)}
+                        maxLength={COMMENT_TEXT_MAX}
+                        placeholder="Write a comment"
+                        disabled={isSaving}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault();
+                            void handleAddComment();
+                          }
+                        }}
+                      />
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        onClick={() => void handleDeleteAttachment(attachment.id)}
-                        disabled={isSaving}
+                        onClick={() => void handleAddComment()}
+                        disabled={isSaving || !commentDraft.trim()}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Send className="mr-1.5 h-3.5 w-3.5" />
+                        Add
                       </Button>
                     </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        ) : null}
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-        </DialogFooter>
+                    <p className="mb-2 text-xs text-slate-500">
+                      {commentDraft.length}/{COMMENT_TEXT_MAX}
+                    </p>
+
+                    {comments.length === 0 ? (
+                      <p className="text-xs text-slate-500">No comments yet.</p>
+                    ) : (
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                        {comments.map((comment) => (
+                          <div
+                            key={comment.id}
+                            className="rounded-md border border-slate-200 bg-white p-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-700">
+                                  {comment.memberCreator?.name ||
+                                    comment.memberCreator?.email ||
+                                    'Member'}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  {comment.date
+                                    ? new Date(comment.date).toLocaleString()
+                                    : 'Just now'}
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void handleDeleteComment(comment.id)}
+                                disabled={isSaving}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                            <p className="mt-1.5 whitespace-pre-wrap text-sm text-slate-700">
+                              {getCommentText(comment) || '(empty comment)'}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="flex min-h-0 flex-1 flex-col px-4 py-4">
+                    <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                      <Activity className="h-4 w-4" />
+                      Activity
+                    </div>
+
+                    {activities.length === 0 ? (
+                      <p className="text-xs text-slate-500">No activity yet.</p>
+                    ) : (
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                        {activities.map((action) => {
+                          const details = getActionDetails(action);
+
+                          return (
+                            <div
+                              key={action.id}
+                              className="rounded-md border border-slate-200 bg-white p-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-700">
+                                    {action.memberCreator?.name ||
+                                      action.memberCreator?.email ||
+                                      'Member'}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500">
+                                    {formatActionType(action.type)}
+                                  </p>
+                                </div>
+                                <p className="text-[11px] text-slate-500">
+                                  {action.date
+                                    ? new Date(action.date).toLocaleString()
+                                    : 'Just now'}
+                                </p>
+                              </div>
+                              {details ? (
+                                <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-600">
+                                  {details}
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                </aside>
+              </div>
+            </div>
+          ) : null}
+
+          <DialogFooter className="border-t border-slate-200 px-6 py-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Close
+            </Button>
+          </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   );
