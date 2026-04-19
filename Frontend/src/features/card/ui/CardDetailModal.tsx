@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ChevronDown,
   CheckSquare,
   Clock3,
   MessageSquare,
+  Pencil,
   Paperclip,
+  Plus,
   Save,
   Send,
   Tag,
@@ -35,6 +38,12 @@ import {
   DialogTitle,
 } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu';
 
 interface CardDetailModalProps {
   boardId: string;
@@ -63,6 +72,33 @@ const CHECKLIST_NAME_MAX = 255;
 const CHECKITEM_NAME_MAX = 255;
 const COMMENT_TEXT_MAX = 1200;
 const COMMENT_ACTION_TYPE = 'commentCard';
+const LABEL_NAME_MAX = 50;
+
+const LABEL_COLOR_OPTIONS = [
+  'green',
+  'yellow',
+  'orange',
+  'red',
+  'purple',
+  'blue',
+  'teal',
+  'cyan',
+  'pink',
+  'gray',
+  'black',
+] as const;
+
+const getNextPosition = (positions: Array<number | null | undefined>) => {
+  const maxPosition = positions.reduce<number>((max, value) => {
+    if (typeof value !== 'number' || Number.isNaN(value)) {
+      return max;
+    }
+
+    return Math.max(max, value);
+  }, 0);
+
+  return maxPosition + 1;
+};
 
 const getInitials = (name: string) => {
   const normalized = name.trim();
@@ -182,6 +218,25 @@ const labelColorClass = (color: string, active: boolean) => {
   return inactiveMap[normalized] || 'border-slate-300 bg-white text-slate-700';
 };
 
+const labelDotClass = (color: string) => {
+  const normalized = color.trim().toLowerCase();
+  const dotMap: Record<string, string> = {
+    red: 'bg-red-500',
+    green: 'bg-green-500',
+    blue: 'bg-blue-500',
+    yellow: 'bg-yellow-400',
+    orange: 'bg-orange-500',
+    purple: 'bg-violet-500',
+    pink: 'bg-pink-500',
+    teal: 'bg-teal-500',
+    cyan: 'bg-cyan-500',
+    gray: 'bg-slate-500',
+    black: 'bg-slate-900',
+  };
+
+  return dotMap[normalized] || 'bg-slate-400';
+};
+
 export function CardDetailModal({
   boardId,
   cardId,
@@ -206,6 +261,11 @@ export function CardDetailModal({
     Record<string, string>
   >({});
   const [checkItemDrafts, setCheckItemDrafts] = useState<Record<string, string>>({});
+  const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
+  const [editingLabelName, setEditingLabelName] = useState('');
+  const [isCreatingLabel, setIsCreatingLabel] = useState(false);
+  const [newLabelName, setNewLabelName] = useState('');
+  const [newLabelColor, setNewLabelColor] = useState<string>('green');
   const [attachmentNameDraft, setAttachmentNameDraft] = useState('');
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
 
@@ -268,6 +328,11 @@ export function CardDetailModal({
       setDescriptionDraft(detail.description || '');
       setDueDraft(toDatetimeLocal(detail.due));
       setCommentDraft('');
+      setEditingLabelId(null);
+      setEditingLabelName('');
+      setIsCreatingLabel(false);
+      setNewLabelName('');
+      setNewLabelColor('green');
 
       if (actionsResponse.success) {
         const actionItems = actionsResponse.responseObject?.actions || [];
@@ -327,6 +392,14 @@ export function CardDetailModal({
     setActivities(actionItems.filter((action) => action.type !== COMMENT_ACTION_TYPE));
   };
 
+  const refreshCardActivity = async () => {
+    if (!cardId) {
+      return;
+    }
+
+    await reloadCardActions(cardId);
+  };
+
   const handleSaveTitle = async () => {
     if (!cardId) {
       return;
@@ -365,6 +438,7 @@ export function CardDetailModal({
           : prev
       );
       onCardUpdated?.(cardId, { title: nextTitle });
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to save title.'));
     } finally {
@@ -400,6 +474,7 @@ export function CardDetailModal({
           : prev
       );
       onCardUpdated?.(cardId, { description: nextDescription || null });
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to save description.'));
     } finally {
@@ -441,6 +516,7 @@ export function CardDetailModal({
           : prev
       );
       onCardUpdated?.(cardId, { due: dueIso });
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to save due date.'));
     } finally {
@@ -476,6 +552,7 @@ export function CardDetailModal({
           : prev
       );
       onCardUpdated?.(cardId, { due: null });
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to remove due date.'));
     } finally {
@@ -562,7 +639,11 @@ export function CardDetailModal({
     setError(null);
 
     try {
-      const response = await cardService.createChecklist(cardId, { name });
+      const position = getNextPosition(checklists.map((checklist) => checklist.position));
+      const response = await cardService.createChecklist(cardId, {
+        name,
+        position,
+      });
       if (!response.success || !response.responseObject) {
         setError(response.message || 'Failed to create checklist.');
         return;
@@ -579,6 +660,7 @@ export function CardDetailModal({
         [created.id]: created.name,
       }));
       setNewChecklistName('');
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to create checklist.'));
     } finally {
@@ -620,6 +702,7 @@ export function CardDetailModal({
             : checklist
         )
       );
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to rename checklist.'));
     } finally {
@@ -643,6 +726,7 @@ export function CardDetailModal({
       }
 
       setChecklists((prev) => prev.filter((checklist) => checklist.id !== checklistId));
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to delete checklist.'));
     } finally {
@@ -669,8 +753,14 @@ export function CardDetailModal({
     setError(null);
 
     try {
+      const checklist = checklists.find((item) => item.id === checklistId);
+      const position = getNextPosition(
+        (checklist?.checkItems || []).map((item) => item.position)
+      );
+
       const response = await cardService.createCheckItem(cardId, checklistId, {
         name: nextName,
+        position,
       });
 
       if (!response.success || !response.responseObject) {
@@ -683,7 +773,9 @@ export function CardDetailModal({
           checklist.id === checklistId
             ? {
                 ...checklist,
-                checkItems: [...(checklist.checkItems || []), response.responseObject],
+                checkItems: [...(checklist.checkItems || []), response.responseObject].sort(
+                  (left, right) => left.position - right.position
+                ),
               }
             : checklist
         )
@@ -693,6 +785,7 @@ export function CardDetailModal({
         ...prev,
         [checklistId]: '',
       }));
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to create check item.'));
     } finally {
@@ -744,6 +837,7 @@ export function CardDetailModal({
             : checklist
         )
       );
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to update check item.'));
     } finally {
@@ -783,6 +877,7 @@ export function CardDetailModal({
             : checklist
         )
       );
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to delete check item.'));
     } finally {
@@ -819,6 +914,7 @@ export function CardDetailModal({
       setAttachments((prev) => [response.responseObject, ...prev]);
       setAttachmentFile(null);
       setAttachmentNameDraft('');
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to upload attachment.'));
     } finally {
@@ -842,6 +938,7 @@ export function CardDetailModal({
       }
 
       setAttachments((prev) => prev.filter((item) => item.id !== attachmentId));
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to delete attachment.'));
     } finally {
@@ -854,6 +951,131 @@ export function CardDetailModal({
     const done = (checklist.checkItems || []).filter((item) => item.isChecked)
       .length;
     return { total, done };
+  };
+
+  const handleStartEditLabel = (label: BoardLabel) => {
+    setEditingLabelId(label.id);
+    setEditingLabelName(label.name);
+  };
+
+  const handleSaveEditedLabel = async () => {
+    if (!editingLabelId) {
+      return;
+    }
+
+    const nextName = editingLabelName.trim();
+    if (!nextName) {
+      setError('Label name cannot be empty.');
+      return;
+    }
+
+    if (nextName.length > LABEL_NAME_MAX) {
+      setError(`Label name cannot exceed ${LABEL_NAME_MAX} characters.`);
+      return;
+    }
+
+    const currentLabel = boardLabels.find((label) => label.id === editingLabelId);
+    if (currentLabel && currentLabel.name === nextName) {
+      setEditingLabelId(null);
+      setEditingLabelName('');
+      return;
+    }
+
+    setIsSaving(true);
+    setError(null);
+
+    try {
+      const response = await boardService.updateLabel(editingLabelId, {
+        name: nextName,
+      });
+
+      if (!response.success || !response.responseObject) {
+        setError(response.message || 'Failed to update label.');
+        return;
+      }
+
+      const updatedLabel = response.responseObject;
+      setBoardLabels((prev) =>
+        prev.map((label) =>
+          label.id === updatedLabel.id
+            ? {
+                ...label,
+                name: updatedLabel.name,
+                color: updatedLabel.color,
+              }
+            : label
+        )
+      );
+
+      const nextCardLabels = (card?.labels || []).map((label) =>
+        label.id === updatedLabel.id
+          ? {
+              ...label,
+              name: updatedLabel.name,
+              color: updatedLabel.color,
+            }
+          : label
+      );
+
+      setCard((prev) =>
+        prev
+          ? {
+              ...prev,
+              labels: nextCardLabels,
+            }
+          : prev
+      );
+
+      if (cardId) {
+        onCardUpdated?.(cardId, { labels: nextCardLabels });
+      }
+
+      setEditingLabelId(null);
+      setEditingLabelName('');
+      await refreshCardActivity();
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to update label.'));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleCreateNewLabel = async () => {
+    const nextName = newLabelName.trim();
+    if (!nextName) {
+      setError('Label name cannot be empty.');
+      return;
+    }
+
+    if (nextName.length > LABEL_NAME_MAX) {
+      setError(`Label name cannot exceed ${LABEL_NAME_MAX} characters.`);
+      return;
+    }
+
+    setIsSaving(true);
+    setError(null);
+
+    try {
+      const response = await boardService.createLabel(boardId, {
+        name: nextName,
+        color: newLabelColor,
+      });
+
+      if (!response.success || !response.responseObject) {
+        setError(response.message || 'Failed to create label.');
+        return;
+      }
+
+      const createdLabel = response.responseObject;
+      setBoardLabels((prev) => [...prev, createdLabel]);
+      setNewLabelName('');
+      setNewLabelColor('green');
+      setIsCreatingLabel(false);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to create label.'));
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const toggleLabel = async (label: BoardLabel) => {
@@ -891,6 +1113,7 @@ export function CardDetailModal({
         };
       });
       onCardUpdated?.(cardId, { labels: nextLabels });
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to update label assignment.'));
     } finally {
@@ -940,6 +1163,7 @@ export function CardDetailModal({
         };
       });
       onCardUpdated?.(cardId, { members: nextMembers });
+      await refreshCardActivity();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to update member assignment.'));
     } finally {
@@ -1094,32 +1318,203 @@ export function CardDetailModal({
                         <Tag className="h-4 w-4" />
                         Labels
                       </div>
-                      {boardLabels.length === 0 ? (
-                        <p className="text-xs text-slate-500">No labels found in this board.</p>
-                      ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {boardLabels.map((label) => {
-                            const active = activeLabelIds.has(label.id);
-                            return (
-                              <button
-                                key={label.id}
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
                                 type="button"
-                                onClick={() => void toggleLabel(label)}
+                                size="sm"
+                                variant="outline"
+                                disabled={isSaving || boardLabels.length === 0}
+                              >
+                                <Tag className="mr-2 h-3.5 w-3.5" />
+                                Attach Label
+                                <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" className="w-72">
+                              {boardLabels.map((label) => {
+                                const active = activeLabelIds.has(label.id);
+
+                                return (
+                                  <DropdownMenuItem
+                                    key={label.id}
+                                    disabled={isSaving}
+                                    onSelect={(event) => {
+                                      event.preventDefault();
+                                      void toggleLabel(label);
+                                    }}
+                                  >
+                                    <div className="flex w-full items-center justify-between gap-2">
+                                      <span className="inline-flex min-w-0 items-center gap-2">
+                                        <span
+                                          className={`h-2.5 w-2.5 rounded-full border border-slate-300 ${labelDotClass(
+                                            label.color
+                                          )}`}
+                                        />
+                                        <span className="truncate">{label.name}</span>
+                                      </span>
+                                      <span className="inline-flex items-center gap-1">
+                                        {active ? (
+                                          <span className="text-[10px] font-medium text-blue-600">
+                                            Attached
+                                          </span>
+                                        ) : null}
+                                        <button
+                                          type="button"
+                                          title="Edit label"
+                                          aria-label={`Edit ${label.name}`}
+                                          className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
+                                          onClick={(event) => {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                            handleStartEditLabel(label);
+                                          }}
+                                        >
+                                          <Pencil className="h-3.5 w-3.5" />
+                                        </button>
+                                      </span>
+                                    </div>
+                                  </DropdownMenuItem>
+                                );
+                              })}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setIsCreatingLabel((prev) => !prev)}
+                            disabled={isSaving}
+                          >
+                            <Plus className="mr-1.5 h-3.5 w-3.5" />
+                            {isCreatingLabel ? 'Cancel' : 'Add Label'}
+                          </Button>
+                        </div>
+
+                        {boardLabels.length === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            No labels found in this board. Create your first label.
+                          </p>
+                        ) : null}
+
+                        {editingLabelId ? (
+                          <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-2">
+                            <p className="text-xs font-medium text-slate-600">Rename label</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Input
+                                value={editingLabelName}
+                                onChange={(event) => setEditingLabelName(event.target.value)}
+                                maxLength={LABEL_NAME_MAX}
+                                placeholder="Label name"
                                 disabled={isSaving}
-                                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${labelColorClass(
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void handleSaveEditedLabel();
+                                  }
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void handleSaveEditedLabel()}
+                                disabled={isSaving || !editingLabelName.trim()}
+                              >
+                                Save
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setEditingLabelId(null);
+                                  setEditingLabelName('');
+                                }}
+                                disabled={isSaving}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {isCreatingLabel ? (
+                          <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-2">
+                            <p className="text-xs font-medium text-slate-600">Create new label</p>
+                            <div className="grid gap-2 md:grid-cols-[1fr_140px_auto_auto]">
+                              <Input
+                                value={newLabelName}
+                                onChange={(event) => setNewLabelName(event.target.value)}
+                                maxLength={LABEL_NAME_MAX}
+                                placeholder="Label name"
+                                disabled={isSaving}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void handleCreateNewLabel();
+                                  }
+                                }}
+                              />
+                              <select
+                                value={newLabelColor}
+                                onChange={(event) => setNewLabelColor(event.target.value)}
+                                disabled={isSaving}
+                                title="Label color"
+                                aria-label="Label color"
+                                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                              >
+                                {LABEL_COLOR_OPTIONS.map((color) => (
+                                  <option key={color} value={color}>
+                                    {color.charAt(0).toUpperCase() + color.slice(1)}
+                                  </option>
+                                ))}
+                              </select>
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void handleCreateNewLabel()}
+                                disabled={isSaving || !newLabelName.trim()}
+                              >
+                                Create
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setIsCreatingLabel(false);
+                                  setNewLabelName('');
+                                  setNewLabelColor('green');
+                                }}
+                                disabled={isSaving}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-wrap gap-2">
+                          {(card?.labels || []).length === 0 ? (
+                            <p className="text-xs text-slate-500">No labels attached yet.</p>
+                          ) : (
+                            (card?.labels || []).map((label) => (
+                              <span
+                                key={label.id}
+                                className={`rounded-full border px-3 py-1 text-xs font-medium ${labelColorClass(
                                   label.color,
-                                  active
+                                  true
                                 )}`}
                               >
-                                <span className="inline-flex items-center gap-1.5">
-                                  <span className="h-2 w-2 rounded-full bg-current/60" />
-                                  {label.name}
-                                </span>
-                              </button>
-                            );
-                          })}
+                                {label.name}
+                              </span>
+                            ))
+                          )}
                         </div>
-                      )}
+                      </div>
                     </section>
 
                     <section className="space-y-2">
@@ -1156,11 +1551,6 @@ export function CardDetailModal({
                     </section>
 
                     <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                        <CheckSquare className="h-4 w-4" />
-                        Checklists
-                      </div>
-
                       <div className="flex items-center gap-2">
                         <Input
                           value={newChecklistName}
@@ -1184,133 +1574,132 @@ export function CardDetailModal({
                           Add
                         </Button>
                       </div>
+                    </section>
 
-                      {checklists.length === 0 ? (
-                        <p className="text-xs text-slate-500">No checklists yet.</p>
-                      ) : (
-                        <div className="space-y-2">
-                          {checklists.map((checklist) => {
-                            const progress = checklistProgress(checklist);
+                    {checklists.length === 0 ? (
+                      <p className="text-xs text-slate-500">No checklists yet.</p>
+                    ) : (
+                      checklists.map((checklist) => {
+                        const progress = checklistProgress(checklist);
 
-                            return (
-                              <div
-                                key={checklist.id}
-                                className="rounded-md border border-slate-200 bg-white p-2"
+                        return (
+                          <section
+                            key={checklist.id}
+                            className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3"
+                          >
+                            <div className="flex items-center gap-2">
+                              <CheckSquare className="h-4 w-4 text-slate-600" />
+                              <Input
+                                value={checklistNameDrafts[checklist.id] || ''}
+                                onChange={(event) =>
+                                  setChecklistNameDrafts((prev) => ({
+                                    ...prev,
+                                    [checklist.id]: event.target.value,
+                                  }))
+                                }
+                                maxLength={CHECKLIST_NAME_MAX}
+                                disabled={isSaving}
+                                onBlur={() => void handleRenameChecklist(checklist.id)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void handleRenameChecklist(checklist.id);
+                                  }
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void handleDeleteChecklist(checklist.id)}
+                                disabled={isSaving}
                               >
-                                <div className="flex items-center gap-2">
-                                  <Input
-                                    value={checklistNameDrafts[checklist.id] || ''}
-                                    onChange={(event) =>
-                                      setChecklistNameDrafts((prev) => ({
-                                        ...prev,
-                                        [checklist.id]: event.target.value,
-                                      }))
-                                    }
-                                    maxLength={CHECKLIST_NAME_MAX}
-                                    disabled={isSaving}
-                                    onBlur={() => void handleRenameChecklist(checklist.id)}
-                                    onKeyDown={(event) => {
-                                      if (event.key === 'Enter') {
-                                        event.preventDefault();
-                                        void handleRenameChecklist(checklist.id);
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+
+                            <p className="text-[11px] text-slate-500">
+                              {progress.done}/{progress.total} done
+                            </p>
+
+                            <div className="space-y-1.5">
+                              {(checklist.checkItems || []).map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1.5"
+                                >
+                                  <label className="flex min-w-0 items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      checked={item.isChecked}
+                                      onChange={() =>
+                                        void handleToggleCheckItem(
+                                          checklist.id,
+                                          item.id,
+                                          item.isChecked
+                                        )
                                       }
-                                    }}
-                                  />
+                                      disabled={isSaving}
+                                    />
+                                    <span
+                                      className={`truncate text-sm ${
+                                        item.isChecked
+                                          ? 'text-slate-500 line-through'
+                                          : 'text-slate-700'
+                                      }`}
+                                    >
+                                      {item.name}
+                                    </span>
+                                  </label>
                                   <Button
                                     type="button"
                                     size="sm"
                                     variant="outline"
-                                    onClick={() => void handleDeleteChecklist(checklist.id)}
+                                    onClick={() =>
+                                      void handleDeleteCheckItem(checklist.id, item.id)
+                                    }
                                     disabled={isSaving}
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </Button>
                                 </div>
+                              ))}
+                            </div>
 
-                                <p className="mt-1 text-[11px] text-slate-500">
-                                  {progress.done}/{progress.total} done
-                                </p>
-
-                                <div className="mt-2 space-y-1.5">
-                                  {(checklist.checkItems || []).map((item) => (
-                                    <div
-                                      key={item.id}
-                                      className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1.5"
-                                    >
-                                      <label className="flex min-w-0 items-center gap-2">
-                                        <input
-                                          type="checkbox"
-                                          checked={item.isChecked}
-                                          onChange={() =>
-                                            void handleToggleCheckItem(
-                                              checklist.id,
-                                              item.id,
-                                              item.isChecked
-                                            )
-                                          }
-                                          disabled={isSaving}
-                                        />
-                                        <span
-                                          className={`truncate text-sm ${
-                                            item.isChecked
-                                              ? 'text-slate-500 line-through'
-                                              : 'text-slate-700'
-                                          }`}
-                                        >
-                                          {item.name}
-                                        </span>
-                                      </label>
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() =>
-                                          void handleDeleteCheckItem(checklist.id, item.id)
-                                        }
-                                        disabled={isSaving}
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </div>
-                                  ))}
-                                </div>
-
-                                <div className="mt-2 flex items-center gap-2">
-                                  <Input
-                                    value={checkItemDrafts[checklist.id] || ''}
-                                    onChange={(event) =>
-                                      setCheckItemDrafts((prev) => ({
-                                        ...prev,
-                                        [checklist.id]: event.target.value,
-                                      }))
-                                    }
-                                    placeholder="Add check item"
-                                    maxLength={CHECKITEM_NAME_MAX}
-                                    disabled={isSaving}
-                                    onKeyDown={(event) => {
-                                      if (event.key === 'Enter') {
-                                        event.preventDefault();
-                                        void handleCreateCheckItem(checklist.id);
-                                      }
-                                    }}
-                                  />
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    onClick={() => void handleCreateCheckItem(checklist.id)}
-                                    disabled={
-                                      isSaving || !(checkItemDrafts[checklist.id] || '').trim()
-                                    }
-                                  >
-                                    Add
-                                  </Button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </section>
+                            <div className="flex items-center gap-2">
+                              <Input
+                                value={checkItemDrafts[checklist.id] || ''}
+                                onChange={(event) =>
+                                  setCheckItemDrafts((prev) => ({
+                                    ...prev,
+                                    [checklist.id]: event.target.value,
+                                  }))
+                                }
+                                placeholder="Add check item"
+                                maxLength={CHECKITEM_NAME_MAX}
+                                disabled={isSaving}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void handleCreateCheckItem(checklist.id);
+                                  }
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void handleCreateCheckItem(checklist.id)}
+                                disabled={
+                                  isSaving || !(checkItemDrafts[checklist.id] || '').trim()
+                                }
+                              >
+                                Add
+                              </Button>
+                            </div>
+                          </section>
+                        );
+                      })
+                    )}
 
                     <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
                       <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">

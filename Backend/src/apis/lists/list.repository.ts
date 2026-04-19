@@ -16,7 +16,18 @@ export class ListRepository {
       .leftJoin('list.cards', 'cards', 'cards.isArchived = :isCardArchived', {
         isCardArchived: false,
       })
-      .addSelect(['cards.id', 'cards.title', 'cards.position', 'cards.boardId'])
+      .leftJoin('cards.labels', 'labels')
+      .leftJoin('cards.members', 'members')
+      .addSelect([
+        'cards.id',
+        'cards.title',
+        'cards.description',
+        'cards.due',
+        'cards.position',
+        'cards.boardId',
+      ])
+      .addSelect(['labels.id', 'labels.name', 'labels.color'])
+      .addSelect(['members.id', 'members.name', 'members.email'])
       .where('list.boardId = :boardId', { boardId })
       .andWhere('list.isArchived = :isArchived', { isArchived: false })
       .orderBy('list.position', 'ASC')

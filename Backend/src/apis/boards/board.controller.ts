@@ -6,11 +6,53 @@ import {
 } from '@/common/models/serviceResponse';
 import { StatusCodes } from 'http-status-codes';
 import { uploadBoardCoverToCloudinary } from '@/config/cloudinary';
-import { boardActivityService, BoardActivityService } from './board-activity.service';
+import {
+  boardActivityService,
+  BoardActivityService,
+} from './board-activity.service';
 
 const boardService = new BoardService();
 import { UserService } from '../users/user.service'; // chỉnh đường dẫn cho đúng
 const userService = new UserService();
+
+const resolveInviteFlowStatusCode = (message: string): StatusCodes => {
+  if (!message) {
+    return StatusCodes.BAD_REQUEST;
+  }
+
+  if (message === 'Unauthorized') {
+    return StatusCodes.UNAUTHORIZED;
+  }
+
+  if (
+    message === 'Board not found' ||
+    message === 'User not found' ||
+    message === 'Role not found' ||
+    message === 'Member not found in this board'
+  ) {
+    return StatusCodes.NOT_FOUND;
+  }
+
+  if (
+    message.includes('not a member') ||
+    message.includes('Only board owner or admin') ||
+    message.includes('Only board owner, admin or member') ||
+    message.includes('already a member') ||
+    message.includes("don't have permission") ||
+    message.includes('Cannot remove board owner')
+  ) {
+    return StatusCodes.FORBIDDEN;
+  }
+
+  if (
+    message.includes('Invalid or expired invitation link') ||
+    message.includes('does not support invite by link')
+  ) {
+    return StatusCodes.BAD_REQUEST;
+  }
+
+  return StatusCodes.BAD_REQUEST;
+};
 
 export class BoardController {
   static async create(req: Request): Promise<ServiceResponse<any>> {
@@ -152,6 +194,15 @@ export class BoardController {
     try {
       const boardId = req.params.id;
       const currentUserId = req.user?.userId;
+      if (!currentUserId) {
+        return new ServiceResponse(
+          ResponseStatus.Failed,
+          'Unauthorized',
+          null,
+          StatusCodes.UNAUTHORIZED
+        );
+      }
+
       const data = req.body;
       const result = await boardService.addMemberToBoard(
         boardId,
@@ -166,38 +217,12 @@ export class BoardController {
         StatusCodes.CREATED
       );
     } catch (error: any) {
-      if (
-        error.message === 'Board not found' ||
-        error.message === 'User not found' ||
-        error.message === 'Role not found'
-      ) {
-        return new ServiceResponse(
-          ResponseStatus.Failed,
-          error.message,
-          null,
-          StatusCodes.NOT_FOUND
-        );
-      }
-
-      if (
-        error.message.includes('not a board member') ||
-        error.message.includes('Only board admin') ||
-        error.message.includes('Only board owner') ||
-        error.message.includes('already a board member')
-      ) {
-        return new ServiceResponse(
-          ResponseStatus.Failed,
-          error.message,
-          null,
-          StatusCodes.FORBIDDEN
-        );
-      }
-
+      const message = error?.message || 'Error while inviting member';
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        message,
         null,
-        StatusCodes.BAD_REQUEST
+        resolveInviteFlowStatusCode(message)
       );
     }
   }
@@ -229,6 +254,15 @@ export class BoardController {
   ): Promise<ServiceResponse<any>> {
     const boardId = req.params.id;
     const currentUserId = req.user?.userId;
+    if (!currentUserId) {
+      return new ServiceResponse(
+        ResponseStatus.Failed,
+        'Unauthorized',
+        null,
+        StatusCodes.UNAUTHORIZED
+      );
+    }
+
     try {
       const link = await boardService.createLinkShareBoard(
         boardId,
@@ -241,11 +275,12 @@ export class BoardController {
         StatusCodes.OK
       );
     } catch (error: any) {
+      const message = error?.message || 'Failed to create invite link';
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        message,
         null,
-        StatusCodes.BAD_REQUEST
+        resolveInviteFlowStatusCode(message)
       );
     }
   }
@@ -255,6 +290,15 @@ export class BoardController {
   ): Promise<ServiceResponse<any>> {
     const boardId = req.params.id;
     const currentUserId = req.user?.userId;
+    if (!currentUserId) {
+      return new ServiceResponse(
+        ResponseStatus.Failed,
+        'Unauthorized',
+        null,
+        StatusCodes.UNAUTHORIZED
+      );
+    }
+
     try {
       await boardService.deleteLinkShareBoard(boardId, currentUserId);
       return new ServiceResponse(
@@ -264,11 +308,12 @@ export class BoardController {
         StatusCodes.OK
       );
     } catch (error: any) {
+      const message = error?.message || 'Failed to delete invite link';
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        message,
         null,
-        StatusCodes.BAD_REQUEST
+        resolveInviteFlowStatusCode(message)
       );
     }
   }
@@ -277,6 +322,15 @@ export class BoardController {
     const boardId = req.params.id;
     const inviteToken = req.params.inviteToken;
     const currentUserId = req.user?.userId;
+    if (!currentUserId) {
+      return new ServiceResponse(
+        ResponseStatus.Failed,
+        'Unauthorized',
+        null,
+        StatusCodes.UNAUTHORIZED
+      );
+    }
+
     try {
       const member = await boardService.JoinBoardByLink(
         boardId,
@@ -290,11 +344,12 @@ export class BoardController {
         StatusCodes.OK
       );
     } catch (error: any) {
+      const message = error?.message || 'Failed to join board by invite link';
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        message,
         null,
-        StatusCodes.BAD_REQUEST
+        resolveInviteFlowStatusCode(message)
       );
     }
   }
@@ -407,7 +462,12 @@ export class BoardController {
 
       // validate commentPolicy
       if (commentPolicy !== undefined) {
-        const validCommentPolicies = ['disabled', 'members', 'workspace', 'anyone'];
+        const validCommentPolicies = [
+          'disabled',
+          'members',
+          'workspace',
+          'anyone',
+        ];
         if (!validCommentPolicies.includes(commentPolicy)) {
           return new ServiceResponse(
             ResponseStatus.Failed,
@@ -429,7 +489,8 @@ export class BoardController {
             StatusCodes.BAD_REQUEST
           );
         }
-        settings.workspaceMembersCanEditAndJoin = workspaceMembersCanEditAndJoin;
+        settings.workspaceMembersCanEditAndJoin =
+          workspaceMembersCanEditAndJoin;
       }
 
       if (Object.keys(settings).length === 0) {
@@ -452,7 +513,10 @@ export class BoardController {
         );
       }
 
-      const { board, changedFields } = await boardService.updateBoardSettings(id, settings);
+      const { board, changedFields } = await boardService.updateBoardSettings(
+        id,
+        settings
+      );
 
       // Không có field nào thay đổi
       if (!changedFields || Object.keys(changedFields).length === 0) {
@@ -508,7 +572,7 @@ export class BoardController {
         );
       }
 
-      const file = req.file as Express.Multer.File | undefined;
+      const file = req.file;
       if (!file) {
         return new ServiceResponse(
           ResponseStatus.Failed,
@@ -520,9 +584,12 @@ export class BoardController {
 
       const coverUrl = await uploadBoardCoverToCloudinary(file);
 
-      const { board, changedFields } = await boardService.updateBoardSettings(id, {
-        coverUrl,
-      });
+      const { board, changedFields } = await boardService.updateBoardSettings(
+        id,
+        {
+          coverUrl,
+        }
+      );
 
       await boardActivityService.logActivity({
         boardId: id,
@@ -548,7 +615,6 @@ export class BoardController {
       );
     }
   }
-
 
   static async getMembers(req: Request): Promise<ServiceResponse<any>> {
     //Hàm ni dùng để lấy ds thành viên trong board
@@ -579,6 +645,15 @@ export class BoardController {
       const boardId = req.params.id;
       const userIdToRemove = req.params.userId;
       const currentUserId = req.user?.userId;
+
+      if (!currentUserId) {
+        return new ServiceResponse(
+          ResponseStatus.Failed,
+          'Unauthorized',
+          null,
+          StatusCodes.UNAUTHORIZED
+        );
+      }
 
       if (!userIdToRemove) {
         return new ServiceResponse(
@@ -653,7 +728,7 @@ export class BoardController {
         );
       }
 
-      const { keyword, q, labelIds, memberId, status, dueFrom, dueTo } =
+      const { keyword, q, labelIds, memberId, dueFrom, dueTo } =
         req.query as any;
 
       const searchKeyword: string | undefined = keyword || q;
@@ -661,9 +736,9 @@ export class BoardController {
       const parsedLabelIds: string[] | undefined =
         typeof labelIds === 'string'
           ? labelIds
-            .split(',')
-            .map((id: string) => id.trim())
-            .filter(Boolean)
+              .split(',')
+              .map((id: string) => id.trim())
+              .filter(Boolean)
           : Array.isArray(labelIds)
             ? (labelIds as string[])
             : undefined;
@@ -672,7 +747,6 @@ export class BoardController {
         keyword: searchKeyword,
         labelIds: parsedLabelIds,
         memberId,
-        status,
         dueFrom,
         dueTo,
       });
@@ -693,13 +767,12 @@ export class BoardController {
     }
   }
 
-
-
   static async getActivity(req: Request): Promise<ServiceResponse<any>> {
     try {
-      const boardId = (req.params.id ||
+      const boardId =
+        req.params.id ||
         req.params.boardId ||
-        (req.query.boardId as string | undefined)) as string | undefined;
+        (req.query.boardId as string | undefined);
 
       if (!boardId) {
         return new ServiceResponse(
@@ -711,9 +784,15 @@ export class BoardController {
       }
 
       const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
-      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+      const limit = req.query.limit
+        ? parseInt(req.query.limit as string, 10)
+        : 20;
 
-      const result = await boardActivityService.getBoardActivity(boardId, page, limit);
+      const result = await boardActivityService.getBoardActivity(
+        boardId,
+        page,
+        limit
+      );
 
       return new ServiceResponse(
         ResponseStatus.Success,
@@ -730,5 +809,4 @@ export class BoardController {
       );
     }
   }
-
 }

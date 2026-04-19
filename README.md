@@ -112,7 +112,7 @@ CLOUDINARY_API_SECRET=your_api_secret
 Luu y:
 
 - Code backend dang su dung `REDIS_URL` (vi du: `redis://localhost:6379`).
-- Trong `Backend/.env.example` co cac bien `REDIS_HOST/REDIS_PORT/REDIS_PASSWORD`; neu dung kieu nay, can chuyen thanh URL hoac cap nhat code cho dong bo.
+- Neu dung Redis Cloud, khai bao theo dang URL, vi du: `redis://<username>:<password>@<host>:<port>`.
 
 #### Frontend
 

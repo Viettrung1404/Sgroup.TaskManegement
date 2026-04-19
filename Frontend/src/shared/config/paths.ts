@@ -4,7 +4,10 @@ export const ROUTES = {
   RESULT: "/result",
   BOARD: {
     DETAIL: "/board/:boardId",
+    INVITE: "/board/invite/:boardId/:inviteToken",
     detail: (boardId: string) => `/board/${boardId}`,
+    invite: (boardId: string, inviteToken: string) =>
+      `/board/invite/${boardId}/${inviteToken}`,
   },
   // Dashboard routes - nested under /dashboard
   DASHBOARD: {

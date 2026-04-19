@@ -865,6 +865,20 @@ export class CardRepository {
     sourceChecklistId?: string,
     userId?: string
   ): Promise<any> {
+    let resolvedPosition = checklistData.position;
+
+    if (typeof resolvedPosition !== 'number') {
+      const lastChecklist = await this.cardRepository.manager
+        .createQueryBuilder()
+        .select('MAX(checklist.position)', 'maxPosition')
+        .from('checklists', 'checklist')
+        .where('checklist.cardId = :cardId', { cardId })
+        .getRawOne<{ maxPosition?: string | number | null }>();
+
+      const maxPosition = Number(lastChecklist?.maxPosition ?? 0);
+      resolvedPosition = Number.isFinite(maxPosition) ? maxPosition + 1 : 1;
+    }
+
     const result = await this.cardRepository.manager
       .createQueryBuilder()
       .insert()
@@ -872,7 +886,7 @@ export class CardRepository {
       .values({
         cardId,
         name: checklistData.name,
-        position: checklistData.position || 0,
+        position: resolvedPosition,
       })
       .returning(['id', 'name', 'position', 'cardId'])
       .execute();
@@ -1033,6 +1047,20 @@ export class CardRepository {
       throw new Error('Checklist not found');
     }
 
+    let resolvedPosition = checkItemData.position;
+
+    if (typeof resolvedPosition !== 'number') {
+      const lastCheckItem = await this.cardRepository.manager
+        .createQueryBuilder()
+        .select('MAX(checkItem.position)', 'maxPosition')
+        .from('checkItems', 'checkItem')
+        .where('checkItem.checklistId = :checklistId', { checklistId })
+        .getRawOne<{ maxPosition?: string | number | null }>();
+
+      const maxPosition = Number(lastCheckItem?.maxPosition ?? 0);
+      resolvedPosition = Number.isFinite(maxPosition) ? maxPosition + 1 : 1;
+    }
+
     const result = await this.cardRepository.manager
       .createQueryBuilder()
       .insert()
@@ -1040,7 +1068,7 @@ export class CardRepository {
       .values({
         checklistId,
         name: checkItemData.name,
-        position: checkItemData.position || 0,
+        position: resolvedPosition,
         isChecked: checkItemData.isChecked || false,
         due: checkItemData.due,
         dueReminder: checkItemData.dueReminder,

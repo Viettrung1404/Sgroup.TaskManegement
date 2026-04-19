@@ -1195,9 +1195,9 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
             const emptyList = list.cards.length === 0;
 
             return (
-              <div key={list.id} className="flex h-full items-stretch gap-3">
+              <div key={list.id} className="flex items-stretch gap-3">
                 <div
-                  className={`flex h-full max-h-full w-80 flex-col rounded-xl border border-slate-200 bg-slate-100 p-3 shadow-sm transition ${
+                  className={`flex h-fit max-h-full w-80 flex-col rounded-xl border border-slate-200 bg-slate-100 p-3 pr-0 shadow-sm transition ${
                     movingListId === list.id ? 'opacity-70' : 'opacity-100'
                   }`}
                   onDragOver={(event) => {
@@ -1268,7 +1268,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                     ) : null}
                   </div>
 
-                  <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                  <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
                     {list.cards.map((card, index) => {
                       const beforeDropActive =
                         activeCardDropTarget?.listId === list.id &&
@@ -1324,17 +1324,12 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                               }
                             }}
                           >
-                            <p className="font-medium">{card.title}</p>
-                            {card.description ? (
-                              <p className="mt-1 text-xs text-slate-500">{card.description}</p>
-                            ) : null}
-
                             {card.labels && card.labels.length > 0 ? (
-                              <div className="mt-2 flex flex-wrap gap-1">
+                              <div className="mb-2 flex flex-wrap gap-1">
                                 {card.labels.slice(0, 3).map((label) => (
                                   <span
                                     key={label.id}
-                                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${cardLabelClass(
+                                    className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-[10px] font-medium ${cardLabelClass(
                                       label.color
                                     )}`}
                                   >
@@ -1347,6 +1342,11 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                                   </span>
                                 ) : null}
                               </div>
+                            ) : null}
+
+                            <p className="font-medium">{card.title}</p>
+                            {card.description ? (
+                              <p className="mt-1 text-xs text-slate-500">{card.description}</p>
                             ) : null}
 
                             <div className="mt-2 flex items-center justify-between">
@@ -1417,7 +1417,7 @@ export function BoardKanban({ boardId, filters }: BoardKanbanProps) {
                     </div>
                   </div>
 
-                  <div className="mt-3 shrink-0 space-y-2">
+                  <div className="mt-3 mr-5 shrink-0 space-y-2">
                     <Input
                       ref={(node) => {
                         quickAddInputRefs.current[list.id] = node;

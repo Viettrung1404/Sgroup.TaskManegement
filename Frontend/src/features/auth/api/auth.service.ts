@@ -59,6 +59,9 @@ export const authService = {
 
   // Google OAuth Login Action
   loginWithGoogle: () => {
-    window.location.href = `${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/auth/google`;
+    const baseUrl = (import.meta.env.VITE_API_URL || 'http://localhost:3000')
+      .toString()
+      .replace(/\/$/, '');
+    window.location.href = `${baseUrl}/auth/google`;
   }
 };

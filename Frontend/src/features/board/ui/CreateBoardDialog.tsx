@@ -85,12 +85,20 @@ export function CreateBoardDialog({
         visibility,
       });
 
-      if (!response.success) {
+      if (!response.success || !response.responseObject) {
         setError(response.message || 'Failed to create board');
         return;
       }
 
-      onCreated?.(response.responseObject, workspaceId);
+      const createdBoard = response.responseObject;
+
+      try {
+        await boardService.createDefaultLabels(createdBoard.id);
+      } catch (labelError) {
+        console.warn('Board created, but default labels initialization failed:', labelError);
+      }
+
+      onCreated?.(createdBoard, workspaceId);
       handleDialogChange(false);
 
       if (onSuccess) {

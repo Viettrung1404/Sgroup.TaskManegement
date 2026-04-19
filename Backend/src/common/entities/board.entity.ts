@@ -33,11 +33,11 @@ export class Board extends DateTimeEntity {
 
   // description
   @Column({ type: 'text', nullable: true })
-  public description: string;
+  public description: string | null;
 
   // coverUrl
   @Column({ type: 'varchar', length: 255, nullable: true })
-  public coverUrl: string;
+  public coverUrl: string | null;
 
   // isClosed
   @Column({ type: 'bool', nullable: false, default: false })
@@ -85,7 +85,7 @@ export class Board extends DateTimeEntity {
   public boardMembers: BoardMembers[];
 
   @Column({ type: 'varchar', length: 255, nullable: true })
-  public inviteToken: string;
+  public inviteToken: string | null;
 
   // labels
   @OneToMany(() => Label, (label) => label.board)

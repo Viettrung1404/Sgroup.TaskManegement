@@ -162,13 +162,13 @@ export function BoardCardSearchModal({
     try {
       const response = await boardService.searchCards(boardId, toServiceFilters(draftFilters));
       if (!response.success) {
-        setSearchError(response.message || 'Unable to search cards.');
+        setSearchError(response.message || 'Unable to filter cards.');
         return;
       }
 
       setSearchResults(response.responseObject || []);
     } catch (err) {
-      setSearchError(parseApiError(err, 'Unable to search cards.'));
+      setSearchError(parseApiError(err, 'Unable to filter cards.'));
     } finally {
       setIsSearching(false);
     }
@@ -178,9 +178,9 @@ export function BoardCardSearchModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-225 max-h-[88vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Search Cards</DialogTitle>
+          <DialogTitle>Filter Cards</DialogTitle>
           <DialogDescription>
-            Find cards by keyword, labels, assignee and due date. Apply filters to live Kanban view.
+            Filter cards by keyword, labels, assignee and due date. Apply filters to live Kanban view.
           </DialogDescription>
         </DialogHeader>
 
@@ -200,7 +200,7 @@ export function BoardCardSearchModal({
                   keyword: event.target.value,
                 }))
               }
-              placeholder="Search by title/description"
+              placeholder="Filter by title/description"
               disabled={isLoadingOptions}
             />
 
@@ -277,7 +277,7 @@ export function BoardCardSearchModal({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
             <p className="text-xs text-slate-600">
               {hasActiveDraft
-                ? 'Filters are ready. Apply to Kanban or search from server.'
+                ? 'Filters are ready. Apply to Kanban or filter from server.'
                 : 'No active filters yet.'}
             </p>
             <div className="flex flex-wrap gap-2">
@@ -307,7 +307,7 @@ export function BoardCardSearchModal({
                 disabled={!boardId || isSearching}
               >
                 <Search className="mr-2 h-4 w-4" />
-                {isSearching ? 'Searching...' : 'Search Cards'}
+                {isSearching ? 'Filtering...' : 'Filter Cards'}
               </Button>
             </div>
           </div>
@@ -320,11 +320,11 @@ export function BoardCardSearchModal({
 
           <div className="space-y-2">
             <p className="text-sm font-semibold text-slate-800">
-              Search Results {searchResults.length > 0 ? `(${searchResults.length})` : ''}
+              Filter Results {searchResults.length > 0 ? `(${searchResults.length})` : ''}
             </p>
 
             {searchResults.length === 0 ? (
-              <p className="text-sm text-slate-500">No search results yet.</p>
+              <p className="text-sm text-slate-500">No filter results yet.</p>
             ) : (
               <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
                 {searchResults.map((card) => (

@@ -10,14 +10,36 @@ export const OAuthCallback = () => {
   const { setTokenAndUser } = useAuthStore();
 
   useEffect(() => {
+    const oauthError =
+      searchParams.get('error') || searchParams.get('error_description');
+    if (oauthError) {
+      navigate(`${ROUTES.LOGIN}?error=${encodeURIComponent(oauthError)}`, {
+        replace: true,
+      });
+      return;
+    }
+
     const token = searchParams.get('token');
-    
+
     if (token) {
       setTokenAndUser(token)
         .then(() => navigate(ROUTES.DASHBOARD.ROOT, { replace: true }))
-        .catch(() => navigate(ROUTES.LOGIN, { replace: true }));
+        .catch((error: any) => {
+          const message =
+            error?.response?.data?.message ||
+            error?.message ||
+            'OAuth login failed';
+          navigate(`${ROUTES.LOGIN}?error=${encodeURIComponent(message)}`, {
+            replace: true,
+          });
+        });
     } else {
-      navigate(ROUTES.LOGIN, { replace: true });
+      navigate(
+        `${ROUTES.LOGIN}?error=${encodeURIComponent('Missing OAuth token')}`,
+        {
+          replace: true,
+        }
+      );
     }
   }, [searchParams, navigate, setTokenAndUser]);
 

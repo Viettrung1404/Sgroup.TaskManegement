@@ -3,6 +3,8 @@ import { redisClient } from '@/config/redisClient';
 export class RBACCache {
   private readonly PREFIX = 'rbac:';
   private readonly DEFAULT_TTL = 60; // 60 seconds
+  private readonly SCAN_COUNT = 100;
+  private readonly DELETE_BATCH_SIZE = 100;
 
   private getKey(type: string, ...parts: string[]): string {
     return `${this.PREFIX}${type}:${parts.join(':')}`;
@@ -41,13 +43,38 @@ export class RBACCache {
 
   async deleteByPattern(pattern: string): Promise<void> {
     try {
-      const keys = await redisClient.keys(`${this.PREFIX}${pattern}`);
-      if (keys.length > 0) {
-        await redisClient.del(keys);
+      const scanPattern = `${this.PREFIX}${pattern}`;
+      let batchedKeys: string[] = [];
+
+      for await (const scanResult of redisClient.scanIterator({
+        MATCH: scanPattern,
+        COUNT: this.SCAN_COUNT,
+      })) {
+        const keys = Array.isArray(scanResult) ? scanResult : [scanResult];
+
+        for (const key of keys) {
+          batchedKeys.push(key);
+          if (batchedKeys.length >= this.DELETE_BATCH_SIZE) {
+            await this.deleteKeyBatch(batchedKeys);
+            batchedKeys = [];
+          }
+        }
+      }
+
+      if (batchedKeys.length > 0) {
+        await this.deleteKeyBatch(batchedKeys);
       }
     } catch (error) {
       console.error('RBAC Cache deleteByPattern error:', error);
     }
+  }
+
+  private async deleteKeyBatch(keys: string[]): Promise<void> {
+    if (keys.length === 0) {
+      return;
+    }
+
+    await redisClient.del(keys);
   }
 
   getWorkspaceMembershipKey(userId: string, workspaceId: string): string {

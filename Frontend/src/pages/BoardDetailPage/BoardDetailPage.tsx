@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   ArrowLeft,
   Kanban,
   MoreHorizontal,
@@ -76,6 +75,8 @@ export default function BoardDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [coverError, setCoverError] = useState<string | null>(null);
 
+  const coverActionLabel = isUpdatingCover ? 'Applying cover' : 'Change cover';
+
   const activeFilters = useMemo(
     () => ({
       keyword: filters.keyword,
@@ -126,19 +127,9 @@ export default function BoardDetailPage() {
     setIsUpdatingCover(true);
 
     try {
-      const imageResponse = await fetch(coverUrl);
-      if (!imageResponse.ok) {
-        throw new Error('Unable to download selected cover image.');
-      }
-
-      const blob = await imageResponse.blob();
-      const fileType = blob.type || 'image/jpeg';
-      const extension = fileType.includes('png') ? 'png' : 'jpg';
-      const file = new File([blob], `board-cover-${Date.now()}.${extension}`, {
-        type: fileType,
+      const response = await boardService.updateSettings(boardId, {
+        coverUrl,
       });
-
-      const response = await boardService.updateCover(boardId, file);
       if (!response.success) {
         setCoverError(response.message || 'Unable to update board cover.');
         return;
@@ -187,49 +178,56 @@ export default function BoardDetailPage() {
           <div className="hidden items-center gap-1.5 md:flex">
             <Button
               type="button"
-              size="sm"
+              size="icon-sm"
               variant="outline"
               onClick={() => setIsSearchModalOpen(true)}
+              title="Filter cards"
+              aria-label="Filter cards"
             >
-              <Search className="mr-2 h-4 w-4" />
-              Search
+              <Search className="h-4 w-4" />
             </Button>
             <Button
               type="button"
-              size="sm"
+              size="icon-sm"
               variant="outline"
               onClick={() => setIsInviteModalOpen(true)}
+              title="Invite"
+              aria-label="Invite"
             >
-              <UserPlus className="mr-2 h-4 w-4" />
-              Invite
+              <UserPlus className="h-4 w-4" />
             </Button>
+            {/*
             <Button
               type="button"
-              size="sm"
+              size="icon-sm"
               variant="outline"
               onClick={() => setIsActivityModalOpen(true)}
+              title="Activity log"
+              aria-label="Activity log"
             >
-              <Activity className="mr-2 h-4 w-4" />
-              Activity
+              <Activity className="h-4 w-4" />
             </Button>
+            */}
             <Button
               type="button"
-              size="sm"
+              size="icon-sm"
               variant="outline"
               onClick={() => setIsSettingsModalOpen(true)}
+              title="Board settings"
+              aria-label="Board settings"
             >
-              <Settings2 className="mr-2 h-4 w-4" />
-              Board Settings
+              <Settings2 className="h-4 w-4" />
             </Button>
             <Button
               type="button"
-              size="sm"
+              size="icon-sm"
               variant="outline"
               onClick={() => setIsCoverPickerOpen(true)}
               disabled={isUpdatingCover}
+              title={coverActionLabel}
+              aria-label={coverActionLabel}
             >
-              <Wand2 className="mr-2 h-4 w-4" />
-              {isUpdatingCover ? 'Applying...' : 'Change Cover'}
+              <Wand2 className="h-4 w-4" />
             </Button>
           </div>
 
@@ -243,16 +241,18 @@ export default function BoardDetailPage() {
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem onSelect={() => setIsSearchModalOpen(true)}>
                   <Search className="mr-2 h-4 w-4" />
-                  Search
+                  Filter Cards
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setIsInviteModalOpen(true)}>
                   <UserPlus className="mr-2 h-4 w-4" />
                   Invite
                 </DropdownMenuItem>
+                {/*
                 <DropdownMenuItem onSelect={() => setIsActivityModalOpen(true)}>
                   <Activity className="mr-2 h-4 w-4" />
                   Activity
                 </DropdownMenuItem>
+                */}
                 <DropdownMenuItem onSelect={() => setIsSettingsModalOpen(true)}>
                   <Settings2 className="mr-2 h-4 w-4" />
                   Board Settings
@@ -262,7 +262,7 @@ export default function BoardDetailPage() {
                   onSelect={() => setIsCoverPickerOpen(true)}
                 >
                   <Wand2 className="mr-2 h-4 w-4" />
-                  {isUpdatingCover ? 'Applying...' : 'Change Cover'}
+                  {coverActionLabel}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

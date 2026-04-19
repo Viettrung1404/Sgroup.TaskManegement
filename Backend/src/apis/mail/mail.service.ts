@@ -1,6 +1,9 @@
 import { redisClient } from '@/config/redisClient';
 import nodemailer from 'nodemailer';
 import { v4 as uuidv4 } from 'uuid';
+
+const VERIFIED_EMAIL_TTL_SECONDS = 24 * 60 * 60;
+
 interface BoardInvitationEmailOptions {
   to: string;
   boardTitle: string;
@@ -11,18 +14,38 @@ interface BoardInvitationEmailOptions {
 
 export class EmailService {
   private transporter;
+  private smtpUser: string;
+  private smtpPass: string;
+
   constructor() {
+    this.smtpUser =
+      (process.env.SMTP_USER || process.env.SMTP_USERNAME || '').trim();
+    this.smtpPass =
+      (process.env.SMTP_PASS || process.env.SMTP_PASSWORD || '')
+        .trim()
+        .replace(/\s+/g, '');
+
     this.transporter = nodemailer.createTransport({
       host: 'smtp.gmail.com',
       port: 587,
       auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
+        user: this.smtpUser,
+        pass: this.smtpPass,
       },
     });
   }
 
+  private ensureSmtpCredentials() {
+    if (!this.smtpUser || !this.smtpPass) {
+      throw new Error(
+        'SMTP credentials are missing. Configure SMTP_USER and SMTP_PASS in Backend/.env'
+      );
+    }
+  }
+
   async sendVerificationEmail(email: string) {
+    this.ensureSmtpCredentials();
+
     const oldToken = await redisClient.get(`email:${email}`);
     if (oldToken) {
       await redisClient.del(`verify:${oldToken}`);
@@ -36,7 +59,7 @@ export class EmailService {
     console.log(`[TEST] Verification link for ${email}: ${link}`);
 
     await this.transporter.sendMail({
-      from: `"TrelloClone" <${process.env.SMTP_USER}>`,
+      from: `"TrelloClone" <${this.smtpUser}>`,
       to: email,
       subject: 'Verify your email',
       html: `<h3>Welcome!</h3><p>Click <a href="${link}">here</a> to verify your email.</p>`,
@@ -46,12 +69,19 @@ export class EmailService {
   async verifyEmailToken(token: string) {
     const email = await redisClient.get(`verify:${token}`);
     if (!email) throw new Error('Invalid or expired token');
-    await redisClient.del(`verify:${token}`);
-    await redisClient.set(`verified:${email}`, 'true');
+    await Promise.all([
+      redisClient.del(`verify:${token}`),
+      redisClient.del(`email:${email}`),
+      redisClient.set(`verified:${email}`, 'true', {
+        EX: VERIFIED_EMAIL_TTL_SECONDS,
+      }),
+    ]);
     return email;
   }
 
   async sendForgotPasswordEmail(email: string, code: string) {
+    this.ensureSmtpCredentials();
+
     await this.transporter.sendMail({
       to: email,
       subject: 'Reset your password',
@@ -65,12 +95,14 @@ export class EmailService {
   }
 
   async sendBoardInvitationEmail(options: BoardInvitationEmailOptions) {
+    this.ensureSmtpCredentials();
+
     const { to, boardTitle, inviterName, roleName, link } = options;
 
     const boardLink = link || `${process.env.BACKEND_URL}/boards`;
 
     await this.transporter.sendMail({
-      from: `"TrelloClone" <${process.env.SMTP_USER}>`,
+      from: `"TrelloClone" <${this.smtpUser}>`,
       to,
       subject: `You were added to board "${boardTitle}"`,
       html: `

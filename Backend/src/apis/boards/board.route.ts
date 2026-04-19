@@ -468,7 +468,7 @@ route.delete(
  *     tags:
  *       - Boards
  *     summary: Invite a user to a board
- *     description: Add a member to a board and send an email notification. Only board owner or admin can invite.
+ *     description: Add a member to a board and send an email notification. Permission is enforced by board member policies.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -541,7 +541,7 @@ route.delete(
 route.post(
   '/:id/invite',
   validateHandle(addMemberToBoardSchema),
-  requireBoardPermissions(PERMISSIONS.MEMBERS_INVITE),
+  checkBoardAccess(),
   async (req, res) => {
     const serviceResponse = await BoardController.addMemberToBoard(req);
     return handleServiceResponse(serviceResponse, res);
@@ -555,7 +555,7 @@ route.post(
  *     tags:
  *       - Boards
  *     summary: Generate a share link for a board
- *     description: Only board owner or admin can generate a share link.
+ *     description: Generate a share link for a board. Permission is enforced by board member policies.
  *     parameters:
  *       - in: path
  *         name: id
@@ -577,20 +577,16 @@ route.post(
  *                   example: "Invite link created successfully"
  *                 link:
  *                   type: string
- *                   example: "http://localhost:3000/boards/board-id-123/invite/abcdef123456"
+ *                   example: "http://localhost:5173/board/invite/board-id-123/abcdef123456"
  *       400:
  *         description: Bad request (failed to create invite link)
  *       401:
  *         description: Unauthorized (not a board member or insufficient role)
  */
-route.post(
-  '/:id/generate-link',
-  requireBoardPermissions(PERMISSIONS.MEMBERS_INVITE),
-  async (req, res) => {
-    const serviceResponse = await BoardController.createLinkShareBoard(req);
-    return handleServiceResponse(serviceResponse, res);
-  }
-);
+route.post('/:id/generate-link', checkBoardAccess(), async (req, res) => {
+  const serviceResponse = await BoardController.createLinkShareBoard(req);
+  return handleServiceResponse(serviceResponse, res);
+});
 
 /**
  * @swagger
@@ -599,7 +595,7 @@ route.post(
  *     tags:
  *       - Boards
  *     summary: Delete a board's share link
- *     description: Only board owner or admin can delete the share link.
+ *     description: Delete a board's share link. Permission is enforced by board member policies.
  *     parameters:
  *       - in: path
  *         name: id
@@ -624,14 +620,10 @@ route.post(
  *       401:
  *         description: Unauthorized (not a board member or insufficient role)
  */
-route.delete(
-  '/:id/invite-link',
-  requireBoardPermissions(PERMISSIONS.MEMBERS_MANAGE),
-  async (req, res) => {
-    const serviceResponse = await BoardController.deleteLinkShareBoard(req);
-    return handleServiceResponse(serviceResponse, res);
-  }
-);
+route.delete('/:id/invite-link', checkBoardAccess(), async (req, res) => {
+  const serviceResponse = await BoardController.deleteLinkShareBoard(req);
+  return handleServiceResponse(serviceResponse, res);
+});
 
 /**
  * @swagger
@@ -1025,7 +1017,7 @@ route.delete('/:id/members/:userId', authenticateJWT, async (req, res) => {
  *     tags:
  *       - Boards
  *     summary: Search and filter cards in a board
- *     description: Search cards within a board by keyword, label, assignee, status, due date.
+ *     description: Search cards within a board by keyword, label, assignee and due date.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -1053,11 +1045,6 @@ route.delete('/:id/members/:userId', authenticateJWT, async (req, res) => {
  *         schema:
  *           type: string
  *         description: Assignee user id
- *       - in: query
- *         name: status
- *         required: false
- *         schema:
- *           type: string
  *       - in: query
  *         name: dueFrom
  *         required: false

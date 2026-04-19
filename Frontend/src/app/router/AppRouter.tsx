@@ -20,6 +20,9 @@ const DashboardPage = lazy(() =>
 const BoardDetailPage = lazy(() =>
   import("@/pages/BoardDetailPage/BoardDetailPage")
 );
+const BoardInvitePage = lazy(() =>
+  import("@/pages/BoardInvitePage/BoardInvitePage").then(module => ({ default: module.BoardInvitePage }))
+);
 const OAuthCallback = lazy(() => 
   import("@/features/auth/ui/OAuthCallback").then(module => ({ default: module.OAuthCallback }))
 );
@@ -36,6 +39,9 @@ export const AppRouter = () => {
       <Routes>
         {/* Root Redirect */}
         <Route path="/" element={<Navigate to={ROUTES.DASHBOARD.ROOT} replace />} />
+
+        {/* Invite link route (handles auth state internally) */}
+        <Route path={ROUTES.BOARD.INVITE} element={<BoardInvitePage />} />
 
         {/* Public/Guest Only Routes */}
         <Route element={<GuestGuard />}>

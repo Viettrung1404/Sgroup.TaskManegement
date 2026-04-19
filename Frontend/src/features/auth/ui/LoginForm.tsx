@@ -21,7 +21,7 @@ import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { ROUTES } from '@/shared/config';
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 const formSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -33,6 +33,20 @@ type FormSchema = z.infer<typeof formSchema>;
 export const LoginForm = () => {
   const { login, isLoading, error: authError } = useAuthStore();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const oauthError = searchParams.get('error');
+  const redirect = searchParams.get('redirect');
+  const stateRedirect =
+    (location.state as { from?: { pathname?: string; search?: string } } | null)
+      ?.from;
+  const stateRedirectPath = stateRedirect?.pathname
+    ? `${stateRedirect.pathname}${stateRedirect.search || ''}`
+    : null;
+  const redirectPath =
+    (redirect && redirect.startsWith('/') && redirect) ||
+    (stateRedirectPath && stateRedirectPath.startsWith('/') && stateRedirectPath) ||
+    ROUTES.DASHBOARD.ROOT;
 
   const form = useForm<FormSchema>({
     resolver: zodResolver(formSchema),
@@ -45,7 +59,7 @@ export const LoginForm = () => {
   const onSubmit = async (data: FormSchema) => {
     try {
       await login(data);
-      navigate(ROUTES.DASHBOARD.ROOT, { replace: true });
+      navigate(redirectPath, { replace: true });
     } catch (error) {
       // error is handled in store
     }
@@ -108,9 +122,9 @@ export const LoginForm = () => {
               />
 
               {/* Login Error */}
-              {authError && (
+              {(authError || oauthError) && (
                 <div className="text-sm text-red-500 text-center p-2 bg-red-50 rounded">
-                  {authError}
+                  {authError || oauthError}
                 </div>
               )}
 

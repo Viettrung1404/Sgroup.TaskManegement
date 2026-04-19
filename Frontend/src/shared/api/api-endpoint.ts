@@ -47,6 +47,8 @@ export const API_ENDPOINTS = {
     REMOVE_MEMBER: (boardId: string, userId: string) =>
       `/boards/${boardId}/members/${userId}`,
     INVITE: (boardId: string) => `/boards/${boardId}/invite`,
+    JOIN_BY_INVITE: (boardId: string, inviteToken: string) =>
+      `/boards/${boardId}/invite/${inviteToken}`,
     GENERATE_INVITE_LINK: (boardId: string) =>
       `/boards/${boardId}/generate-link`,
     DELETE_INVITE_LINK: (boardId: string) => `/boards/${boardId}/invite-link`,
@@ -95,6 +97,10 @@ export const API_ENDPOINTS = {
   ROLES: {
     BASE: '/roles',
     BY_GROUP: (group: string) => `/roles/group/${group}`,
+  },
+
+  LABELS: {
+    BY_ID: (id: string) => `/labels/${id}`,
   },
 
   // ========== COMMENT ENDPOINTS ==========

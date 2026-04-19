@@ -17,6 +17,42 @@ export class AuthService {
   private refreshTokenRepository = AppDataSource.getRepository(RefreshToken);
   private emailService = new EmailService();
   private userService = new UserService();
+
+  private async safeGetCache(key: string): Promise<string | null> {
+    try {
+      return await redisClient.get(key);
+    } catch (error) {
+      console.warn(`Redis get skipped for key ${key}:`, error);
+      return null;
+    }
+  }
+
+  private async safeSetCache(
+    key: string,
+    value: string,
+    ttlSeconds: number
+  ): Promise<void> {
+    try {
+      await redisClient.set(key, value, { EX: ttlSeconds });
+    } catch (error) {
+      console.warn(`Redis set skipped for key ${key}:`, error);
+    }
+  }
+
+  private resolveGoogleRedirectUri(): string {
+    const redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim();
+    if (redirectUri) {
+      return redirectUri;
+    }
+
+    const backendUrl = process.env.BACKEND_URL?.trim();
+    if (backendUrl) {
+      return `${backendUrl.replace(/\/$/, '')}/auth/google/callback`;
+    }
+
+    throw new Error('GOOGLE_REDIRECT_URI is not configured');
+  }
+
   async register(data: RegisterInput) {
     const existingEmail = await this.userRepository.findOne({
       where: { email: data.email },
@@ -51,11 +87,15 @@ export class AuthService {
     const isPasswordValid = await bcrypt.compare(data.password, user.password);
     if (!isPasswordValid) throw new Error('Invalid password');
 
-    const { password, ...userWithoutPassword } = user;
-    await redisClient.set(
+    const userWithoutPassword = {
+      id: user.id,
+      email: user.email,
+      isActive: user.isActive,
+    };
+    await this.safeSetCache(
       `user:${user.id}`,
       JSON.stringify(userWithoutPassword),
-      { EX: 900 }
+      900
     );
     const accessToken = generateJwt({ userId: user.id, email: user.email });
 
@@ -80,33 +120,66 @@ export class AuthService {
   }
 
   async loginOAuth2(code: string, userAgent?: string, ip?: string) {
+    if (!code) {
+      throw new Error('Missing Google authorization code');
+    }
+
+    const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+
+    if (!clientId || !clientSecret) {
+      throw new Error('Google OAuth credentials are not configured');
+    }
+
+    const tokenRequestBody = new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: this.resolveGoogleRedirectUri(),
+      grant_type: 'authorization_code',
+    });
+
     const tokenResponse = await axios.post(
       'https://oauth2.googleapis.com/token',
+      tokenRequestBody.toString(),
       {
-        code,
-        client_id: process.env.GOOGLE_CLIENT_ID,
-        client_secret: process.env.GOOGLE_CLIENT_SECRET,
-        redirect_uri: process.env.GOOGLE_REDIRECT_URI,
-        grant_type: 'authorization_code',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
       }
     );
+
+    const googleAccessToken = tokenResponse.data?.access_token;
+    if (!googleAccessToken) {
+      throw new Error('Google token exchange failed');
+    }
+
     const profileResponse = await axios.get(
       'https://www.googleapis.com/oauth2/v2/userinfo',
       {
-        headers: { Authorization: `Bearer ${tokenResponse.data.access_token}` },
+        headers: { Authorization: `Bearer ${googleAccessToken}` },
       }
     );
 
     const { email, name, id: providerId } = profileResponse.data;
     let user = await this.userRepository.findOne({ where: { email } });
-    if (!user)
+
+    if (!user) {
       user = await this.userRepository.save({
         email,
         name,
         provider: 'google',
-        gooleId: providerId,
+        googleId: providerId,
         isActive: true,
       });
+    } else {
+      user.provider = 'google';
+      user.googleId = providerId;
+      if (!user.isActive) {
+        user.isActive = true;
+      }
+      await this.userRepository.save(user);
+    }
 
     const refreshTokenEntity = this.refreshTokenRepository.create({
       userId: user.id,
@@ -180,11 +253,11 @@ export class AuthService {
     });
     if (!user) throw new Error('User not found!');
     const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const oldFotgetPasswordCode = await redisClient.get(
+    const oldForgetPasswordCode = await redisClient.get(
       `forgetPassword:${email}`
     );
-    if (oldFotgetPasswordCode) {
-      await redisClient.del(`forgetPassword:${oldFotgetPasswordCode}`);
+    if (oldForgetPasswordCode) {
+      await redisClient.del(`forgetPasswordCode:${oldForgetPasswordCode}`);
     }
     await redisClient.set(`forgetPassword:${email}`, code, { EX: 15 * 60 });
     await redisClient.set(`forgetPasswordCode:${code}`, email, { EX: 15 * 60 });
@@ -204,23 +277,41 @@ export class AuthService {
     }
     user.password = newHashedPassword;
     await this.userRepository.save(user);
-    await redisClient.del(`forgetPassword:${email}`);
+    await Promise.all([
+      redisClient.del(`forgetPassword:${email}`),
+      redisClient.del(`forgetPasswordCode:${code}`),
+    ]);
     return { message: 'Reset password successfully' };
   }
 
   async getMe(id: string) {
-    let cached = await redisClient.get(`user:${id}`);
-    if (Buffer.isBuffer(cached)) {
-      cached = cached.toString('utf-8');
+    const cached = await this.safeGetCache(`user:${id}`);
+    if (cached) {
+      try {
+        return JSON.parse(cached);
+      } catch (error) {
+        console.warn('Invalid user cache format, fallback to DB:', error);
+      }
     }
-    if (cached) return JSON.parse(cached);
+
     const user = await this.userService.getDetailUser(id);
     if (!user) throw new Error('User not found');
 
-    const { password, ...userWithoutPassword } = user;
-    await redisClient.set(`user:${id}`, JSON.stringify(userWithoutPassword), {
-      EX: 900,
-    });
+    const userWithoutPassword = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      bio: user.bio,
+      avatarUrl: user.avatarUrl,
+      isActive: user.isActive,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
+    await this.safeSetCache(
+      `user:${id}`,
+      JSON.stringify(userWithoutPassword),
+      900
+    );
     return userWithoutPassword;
   }
 

@@ -1,6 +1,5 @@
 import { AuthService } from './auth.service';
 import { Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
 import { redisClient } from '@/config/redisClient';
 import crypto from 'crypto';
 const authService = new AuthService();
@@ -10,6 +9,29 @@ import {
   ResponseStatus,
 } from '@/common/models/serviceResponse';
 import { StatusCodes } from 'http-status-codes';
+import { verifyJwt } from '@/common/utils/jwtUtils';
+
+const getErrorMessage = (error: unknown): string => {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return 'Unknown error';
+};
+
+const resolveGoogleRedirectUri = (): string => {
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim();
+  if (redirectUri) {
+    return redirectUri;
+  }
+
+  const backendUrl = process.env.BACKEND_URL?.trim();
+  if (backendUrl) {
+    return `${backendUrl.replace(/\/$/, '')}/auth/google/callback`;
+  }
+
+  throw new Error('GOOGLE_REDIRECT_URI is not configured');
+};
 
 export class AuthController {
   static async register(req: Request): Promise<ServiceResponse<any>> {
@@ -44,6 +66,10 @@ export class AuthController {
 
     try {
       const result = await authService.register(data);
+      await Promise.all([
+        redisClient.del(`verified:${data.email}`),
+        redisClient.del(`email:${data.email}`),
+      ]);
       return new ServiceResponse(
         ResponseStatus.Success,
         'Register successfully',
@@ -103,16 +129,43 @@ export class AuthController {
   }
 
   static oauthRedirect(req: Request, res: Response) {
-    const state = crypto.randomBytes(16).toString('hex');
-    const redirectUri = process.env.GOOGLE_REDIRECT_URI;
-    const url = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${process.env.GOOGLE_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&scope=email profile&state=${state}`;
-    res.redirect(url);
+    try {
+      const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+      if (!clientId) {
+        return res
+          .status(StatusCodes.INTERNAL_SERVER_ERROR)
+          .json({ message: 'GOOGLE_CLIENT_ID is not configured' });
+      }
+
+      const state = crypto.randomBytes(16).toString('hex');
+      const query = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: resolveGoogleRedirectUri(),
+        response_type: 'code',
+        scope: 'email profile',
+        state,
+      });
+
+      return res.redirect(
+        `https://accounts.google.com/o/oauth2/v2/auth?${query.toString()}`
+      );
+    } catch (error) {
+      return res
+        .status(StatusCodes.INTERNAL_SERVER_ERROR)
+        .json({ message: getErrorMessage(error) });
+    }
   }
 
   static async oauthCallback(req: Request, res: Response) {
-    const code = req.query.code as string;
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-    
+
+    if (!code) {
+      return res.redirect(
+        `${frontendUrl}/login?error=${encodeURIComponent('Missing OAuth code')}`
+      );
+    }
+
     try {
       const userAgent = req.headers['user-agent'];
       const ip = req.ip || req.socket.remoteAddress;
@@ -126,9 +179,13 @@ export class AuthController {
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
 
-      return res.redirect(`${frontendUrl}/oauth2/callback?token=${result.accessToken}`);
+      return res.redirect(
+        `${frontendUrl}/oauth2/callback?token=${result.accessToken}`
+      );
     } catch (error) {
-      return res.redirect(`${frontendUrl}/login?error=${encodeURIComponent(error.message)}`);
+      return res.redirect(
+        `${frontendUrl}/login?error=${encodeURIComponent(getErrorMessage(error))}`
+      );
     }
   }
 
@@ -155,7 +212,7 @@ export class AuthController {
     } catch (error) {
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        getErrorMessage(error),
         null,
         StatusCodes.UNAUTHORIZED
       );
@@ -191,7 +248,7 @@ export class AuthController {
     } catch (error) {
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        getErrorMessage(error),
         null,
         StatusCodes.BAD_REQUEST
       );
@@ -211,7 +268,7 @@ export class AuthController {
     } catch (error) {
       return new ServiceResponse(
         ResponseStatus.Failed,
-        error.message,
+        getErrorMessage(error),
         null,
         StatusCodes.BAD_REQUEST
       );
@@ -231,7 +288,16 @@ export class AuthController {
       }
 
       const token = authHeader.split(' ')[1];
-      const decoded = jwt.verify(token, process.env.JWT_SECRET) as any;
+      const decoded = verifyJwt(token) as { userId?: string };
+
+      if (!decoded?.userId) {
+        return new ServiceResponse(
+          ResponseStatus.Failed,
+          'Invalid token payload',
+          null,
+          StatusCodes.UNAUTHORIZED
+        );
+      }
 
       const user = await authService.getMe(decoded.userId);
       return new ServiceResponse(

@@ -21,6 +21,18 @@ export class BoardService {
   private emailService = new EmailService();
   private cardRepository = AppDataSource.getRepository(Card);
 
+  private resolveFrontendBaseUrl(): string {
+    return (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  }
+
+  private buildBoardDetailLink(boardId: string): string {
+    return `${this.resolveFrontendBaseUrl()}/board/${boardId}`;
+  }
+
+  private buildBoardInviteLink(boardId: string, inviteToken: string): string {
+    return `${this.resolveFrontendBaseUrl()}/board/invite/${boardId}/${inviteToken}`;
+  }
+
   async createBoard(data: CreateBoardDto, creatorId?: string) {
     const workspace = await this.workspaceRepository.findOne({
       where: { id: data.workspaceId, isArchived: false },
@@ -28,14 +40,13 @@ export class BoardService {
 
     if (!workspace) throw new Error('Workspace not found or archived');
 
-    const board = this.boardRepository.create({
-      title: data.title,
-      description: data.description || null,
-      coverUrl: data.coverUrl || null,
-      visibility: data.visibility || 'private',
-      isClosed: false,
-      workspace,
-    });
+    const board = new Board();
+    board.title = data.title;
+    board.description = data.description || null;
+    board.coverUrl = data.coverUrl || null;
+    board.visibility = data.visibility || 'private';
+    board.isClosed = false;
+    board.workspace = workspace;
 
     const savedBoard = await this.boardRepository.save(board);
     if (creatorId) {
@@ -129,6 +140,10 @@ export class BoardService {
     data: AddBoardMemberInput,
     currentUserId: string
   ) {
+    if (!currentUserId) {
+      throw new Error('Unauthorized');
+    }
+
     const user = await this.userRepository.findOne({
       where: { email: data.email },
     });
@@ -149,7 +164,7 @@ export class BoardService {
     if (!board) throw new Error('Board not found');
     if (!currentMember) throw new Error('You are not a member of this board');
 
-    const currentRoleName = currentMember.role.name as string;
+    const currentRoleName = currentMember.role.name;
 
     if (!this.canCurrentUserManageMembers(board, currentRoleName)) {
       if (board.memberManagePolicy === 'admins_only') {
@@ -192,25 +207,63 @@ export class BoardService {
       where: { id: newMember.id },
       relations: ['user', 'role', 'board'],
     });
-    if (savedMember?.user) {
-      delete savedMember.user.password;
+    const safeMember = savedMember
+      ? {
+          ...savedMember,
+          user: savedMember.user
+            ? (() => {
+                const safeUser = { ...savedMember.user } as Partial<User>;
+                delete (safeUser as { password?: string }).password;
+                return safeUser;
+              })()
+            : null,
+        }
+      : null;
+
+    const inviterDisplayName =
+      currentMember.user.name || currentMember.user.email || 'A board member';
+
+    let emailSent = true;
+    let emailError: string | null = null;
+
+    try {
+      await this.emailService.sendBoardInvitationEmail({
+        to: user.email,
+        boardTitle: board.title,
+        inviterName: inviterDisplayName,
+        roleName: role.name,
+        link: this.buildBoardDetailLink(board.id),
+      });
+    } catch (error: unknown) {
+      emailSent = false;
+      emailError =
+        error instanceof Error
+          ? error.message
+          : 'Failed to send invitation email';
+
+      console.error(
+        `[BoardService] Invitation email failed for board=${boardId} user=${user.id}`,
+        error
+      );
     }
 
-    await this.emailService.sendBoardInvitationEmail({
-      to: user.email,
-      boardTitle: board.title,
-      inviterName: currentMember.user.name,
-      roleName: role.name,
-      link: `${process.env.BACKEND_URL}/boards/${board.id}`,
-    });
+    const message = emailSent
+      ? 'Member added to board successfully'
+      : 'Member added to board successfully, but invitation email could not be sent';
 
     return {
-      message: 'Member added to board successfully',
-      member: savedMember,
+      message,
+      member: safeMember,
+      emailSent,
+      emailError,
     };
   }
 
   async createLinkShareBoard(boardId: string, currentUserId: string) {
+    if (!currentUserId) {
+      throw new Error('Unauthorized');
+    }
+
     const [board, currentMember] = await Promise.all([
       this.boardRepository.findOne({ where: { id: boardId } }),
       this.boardMemberRepository.findOne({
@@ -220,8 +273,20 @@ export class BoardService {
     ]);
     if (!board) throw new Error('Board not found');
     if (!currentMember) throw new Error('You are not a member of this board');
-    if (currentMember.role.name == ROLES.BOARD_OBSERVER)
-      throw new Error(`You don't have permission to create link`);
+
+    const currentRoleName = currentMember.role.name;
+    if (!this.canCurrentUserManageMembers(board, currentRoleName)) {
+      if (board.memberManagePolicy === 'admins_only') {
+        throw new Error(
+          'Only board owner or admin can manage members when memberManagePolicy=admins_only'
+        );
+      }
+
+      throw new Error(
+        'Only board owner, admin or member can manage members when memberManagePolicy=all_members'
+      );
+    }
+
     const inviteToken = crypto.randomBytes(16).toString('hex');
     await this.boardRepository.update(
       { id: boardId },
@@ -229,7 +294,7 @@ export class BoardService {
         inviteToken: inviteToken,
       }
     );
-    const linkInvite = `${process.env.BACKEND_URL}/boards/${boardId}/invite/${inviteToken}`;
+    const linkInvite = this.buildBoardInviteLink(boardId, inviteToken);
     return {
       message: 'Invite link created successfully',
       link: linkInvite,
@@ -237,6 +302,10 @@ export class BoardService {
   }
 
   async deleteLinkShareBoard(boardId: string, currentUserId: string) {
+    if (!currentUserId) {
+      throw new Error('Unauthorized');
+    }
+
     const [board, currentMember] = await Promise.all([
       this.boardRepository.findOne({ where: { id: boardId } }),
       this.boardMemberRepository.findOne({
@@ -246,8 +315,20 @@ export class BoardService {
     ]);
     if (!board) throw new Error('Board not found');
     if (!currentMember) throw new Error('You are not a member of this board');
-    if (currentMember.role.name == ROLES.BOARD_OBSERVER)
-      throw new Error(`You don't have permission to delete link`);
+
+    const currentRoleName = currentMember.role.name;
+    if (!this.canCurrentUserManageMembers(board, currentRoleName)) {
+      if (board.memberManagePolicy === 'admins_only') {
+        throw new Error(
+          'Only board owner or admin can manage members when memberManagePolicy=admins_only'
+        );
+      }
+
+      throw new Error(
+        'Only board owner, admin or member can manage members when memberManagePolicy=all_members'
+      );
+    }
+
     if (!board.inviteToken)
       throw new Error('Board does not have an invite link');
     await this.boardRepository.update({ id: boardId }, { inviteToken: null });
@@ -261,6 +342,10 @@ export class BoardService {
     currentUserId: string,
     inviteToken: string
   ) {
+    if (!currentUserId) {
+      throw new Error('Unauthorized');
+    }
+
     const [board, currentMember] = await Promise.all([
       this.boardRepository.findOne({ where: { id: boardId } }),
       this.boardMemberRepository.findOne({
@@ -275,7 +360,7 @@ export class BoardService {
       throw new Error('This board does not support invite by link');
     }
     if (board.inviteToken !== inviteToken)
-      throw new Error('Invalid or expired invation link');
+      throw new Error('Invalid or expired invitation link');
     const memberRole = await this.roleRepository.findOne({
       where: { name: ROLES.BOARD_MEMBER },
     });
@@ -296,13 +381,22 @@ export class BoardService {
       where: { id: newMember.id },
       relations: ['user', 'role', 'board'],
     });
-    if (savedMember?.user) {
-      delete savedMember.user.password;
-    }
+    const safeMember = savedMember
+      ? {
+          ...savedMember,
+          user: savedMember.user
+            ? (() => {
+                const safeUser = { ...savedMember.user } as Partial<User>;
+                delete (safeUser as { password?: string }).password;
+                return safeUser;
+              })()
+            : null,
+        }
+      : null;
 
     return {
       message: 'You joined this board successfully',
-      member: savedMember,
+      member: safeMember,
     };
   }
 
@@ -543,7 +637,7 @@ export class BoardService {
 
     if (!currentMember) throw new Error('You are not a member of this board');
 
-    const currentRoleName = currentMember.role.name as string;
+    const currentRoleName = currentMember.role.name;
 
     if (!this.canCurrentUserManageMembers(board, currentRoleName)) {
       if (board.memberManagePolicy === 'admins_only') {
@@ -588,7 +682,6 @@ export class BoardService {
       keyword?: string;
       labelIds?: string[];
       memberId?: string;
-      status?: string;
       dueFrom?: string;
       dueTo?: string;
     }
@@ -608,16 +701,12 @@ export class BoardService {
       );
     }
 
-    if (filters.status) {
-      qb.andWhere('card.status = :status', { status: filters.status });
-    }
-
     if (filters.dueFrom) {
-      qb.andWhere('card.dueDate >= :dueFrom', { dueFrom: filters.dueFrom });
+      qb.andWhere('card.due >= :dueFrom', { dueFrom: filters.dueFrom });
     }
 
     if (filters.dueTo) {
-      qb.andWhere('card.dueDate <= :dueTo', { dueTo: filters.dueTo });
+      qb.andWhere('card.due <= :dueTo', { dueTo: filters.dueTo });
     }
 
     // labels
@@ -647,8 +736,7 @@ export class BoardService {
         'card.id',
         'card.title',
         'card.description',
-        'card.status',
-        'card.dueDate',
+        'card.due',
         'listSelect.id',
         'listSelect.title',
         'label.id',
